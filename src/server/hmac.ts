@@ -1,7 +1,10 @@
 import crypto from 'crypto';
 
-// Use environment variable HMAC secret or a secure runtime-generated random secret
-const HMAC_SECRET = process.env.HMAC_SECRET || crypto.randomBytes(32).toString('hex');
+// Use environment variable HMAC secret or a deterministic fallback across serverless invocations
+const HMAC_SECRET =
+  process.env.HMAC_SECRET ||
+  process.env.SESSION_SECRET ||
+  crypto.createHash('sha256').update(`canvrlab-hmac:${process.env.SUPABASE_URL || 'local-dev'}`).digest('hex');
 
 export interface SignedDownloadToken {
   assetId: string;

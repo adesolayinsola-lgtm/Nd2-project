@@ -26,6 +26,10 @@ export default defineConfig(() => {
           'sb_publishable_ANTtuauX_YO66XR5AGPV8A_sIhAeE2f'
       ),
     },
+    build: {
+      outDir: 'dist',
+      chunkSizeWarningLimit: 2000,
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

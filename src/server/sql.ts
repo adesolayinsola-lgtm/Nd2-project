@@ -2,43 +2,303 @@ import initSqlJs from 'sql.js';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import fs from 'fs';
 import path from 'path';
+import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const SQLITE_FILE = path.resolve(__dirname, '..', '..', 'data', 'canvrlab.sqlite');
+function resolveServerDir(): string {
+  try {
+    if (typeof import.meta !== 'undefined' && import.meta.url) {
+      return path.dirname(fileURLToPath(import.meta.url));
+    }
+  } catch {
+    // Fallback for CJS / bundled runtimes
+  }
+  return path.resolve(process.cwd(), 'src', 'server');
+}
+
+const SERVER_DIR = resolveServerDir();
+const IS_VERCEL = Boolean(process.env.VERCEL);
+
+const SEED_SQLITE_CANDIDATES = [
+  path.resolve(process.cwd(), 'data', 'canvrlab.sqlite'),
+  path.resolve(SERVER_DIR, '..', '..', 'data', 'canvrlab.sqlite'),
+];
+
+const RUNTIME_SQLITE_FILE = IS_VERCEL
+  ? path.join('/tmp', 'canvrlab.sqlite')
+  : SEED_SQLITE_CANDIDATES[0];
+
+const FALLBACK_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT,
+  role TEXT NOT NULL CHECK(role IN ('designer', 'client', 'admin')),
+  company TEXT,
+  avatar_url TEXT,
+  auth_provider TEXT DEFAULT 'email',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  last_login_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token TEXT UNIQUE NOT NULL,
+  ip_address TEXT,
+  user_agent TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  expires_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  designer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Brand Identity',
+  client_name TEXT NOT NULL,
+  client_email TEXT NOT NULL,
+  client_company TEXT,
+  client_phone TEXT,
+  client_whatsapp TEXT,
+  approval_stage TEXT NOT NULL DEFAULT 'awaiting_client_review' CHECK(approval_stage IN ('awaiting_client_review', 'changes_requested', 'approved')),
+  escrow_amount NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
+  escrow_status TEXT NOT NULL DEFAULT 'pending' CHECK(escrow_status IN ('pending', 'funded', 'released', 'disputed')),
+  guest_token TEXT UNIQUE NOT NULL,
+  deadline TIMESTAMP WITH TIME ZONE,
+  brief TEXT,
+  escrow_tx_hash TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_projects_designer_id ON projects(designer_id);
+CREATE INDEX IF NOT EXISTS idx_projects_guest_token ON projects(guest_token);
+CREATE INDEX IF NOT EXISTS idx_projects_stage ON projects(approval_stage);
+
+CREATE TABLE IF NOT EXISTS assets (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  parent_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+  file_name TEXT NOT NULL,
+  media_type TEXT NOT NULL DEFAULT 'vector' CHECK(media_type IN ('raster', 'vector', 'pdf', 'video')),
+  preview_url TEXT NOT NULL,
+  watermarked_preview_url TEXT,
+  master_vault_key TEXT NOT NULL,
+  version_number NUMERIC(4, 1) NOT NULL DEFAULT 1.0,
+  version_label TEXT NOT NULL DEFAULT 'v1.0',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  changelog TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_assets_project_id ON assets(project_id);
+CREATE INDEX IF NOT EXISTS idx_assets_is_active ON assets(project_id, is_active);
+
+CREATE TABLE IF NOT EXISTS annotations (
+  id TEXT PRIMARY KEY,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  pin_number INTEGER NOT NULL,
+  markup_type TEXT NOT NULL DEFAULT 'pin' CHECK(markup_type IN ('pin', 'box', 'freehand')),
+  coord_x NUMERIC(6, 2) NOT NULL,
+  coord_y NUMERIC(6, 2) NOT NULL,
+  box_width NUMERIC(6, 2),
+  box_height NUMERIC(6, 2),
+  freehand_path TEXT,
+  category TEXT NOT NULL DEFAULT 'visual' CHECK(category IN ('visual', 'copy', 'layout', 'color')),
+  priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low', 'medium', 'high', 'urgent')),
+  resolution_status TEXT NOT NULL DEFAULT 'unresolved' CHECK(resolution_status IN ('unresolved', 'in_progress', 'resolved')),
+  is_resolved BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  resolved_by TEXT,
+  resolved_at TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS idx_annotations_asset_id ON annotations(asset_id);
+CREATE INDEX IF NOT EXISTS idx_annotations_resolution ON annotations(asset_id, is_resolved);
+
+CREATE TABLE IF NOT EXISTS comments (
+  id TEXT PRIMARY KEY,
+  annotation_id TEXT NOT NULL REFERENCES annotations(id) ON DELETE CASCADE,
+  author_name TEXT NOT NULL,
+  author_email TEXT,
+  is_client BOOLEAN NOT NULL DEFAULT FALSE,
+  message TEXT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_comments_annotation_id ON comments(annotation_id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'system',
+  event_type TEXT NOT NULL,
+  description TEXT NOT NULL,
+  ip_address TEXT DEFAULT '127.0.0.1',
+  user_agent TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id TEXT PRIMARY KEY,
+  event_name TEXT NOT NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  metadata_json TEXT,
+  ip_address TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_created_at ON analytics_events(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS bank_accounts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  account_number TEXT NOT NULL,
+  bank_code TEXT NOT NULL,
+  bank_name TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  recipient_code TEXT,
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  is_primary BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_bank_accounts_user_id ON bank_accounts(user_id);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  amount NUMERIC(15, 2) NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'funded', 'escrow_locked', 'released', 'disputed', 'failed')),
+  gateway_reference TEXT UNIQUE,
+  transfer_reference TEXT,
+  tx_hash TEXT UNIQUE NOT NULL,
+  signature TEXT,
+  source_account TEXT,
+  destination_account TEXT,
+  notes TEXT,
+  client_name TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  locked_at TIMESTAMP WITH TIME ZONE,
+  released_at TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS idx_transactions_project_id ON transactions(project_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status);
+CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at DESC);
+`;
+
+function loadSqlWasmBinary(): ArrayBuffer | undefined {
+  const candidates = [
+    path.resolve(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+    path.resolve(SERVER_DIR, '..', '..', 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+  ];
+
+  try {
+    const reqUrl = typeof import.meta !== 'undefined' && import.meta.url ? import.meta.url : undefined;
+    if (reqUrl) {
+      const req = createRequire(reqUrl);
+      candidates.unshift(req.resolve('sql.js/dist/sql-wasm.wasm'));
+    }
+  } catch {
+    // Ignore resolution error and check static candidates
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const buf = fs.readFileSync(candidate);
+        return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      }
+    } catch {
+      // Continue trying candidates
+    }
+  }
+  return undefined;
+}
+
+function loadSchemaSql(): string {
+  const schemaCandidates = [
+    path.resolve(process.cwd(), 'src', 'server', 'schema.sql'),
+    path.resolve(SERVER_DIR, 'schema.sql'),
+  ];
+  for (const candidate of schemaCandidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return fs.readFileSync(candidate, 'utf-8');
+      }
+    } catch {
+      // Fall back to embedded schema
+    }
+  }
+  return FALLBACK_SCHEMA_SQL;
+}
 
 let sqlDbInstance: SqlJsDatabase | null = null;
+let sqlDbInitPromise: Promise<SqlJsDatabase> | null = null;
 
 export async function getSqlDb(): Promise<SqlJsDatabase> {
   if (sqlDbInstance) return sqlDbInstance;
+  if (sqlDbInitPromise) return sqlDbInitPromise;
 
-  const SQL = await initSqlJs();
-  const dir = path.dirname(SQLITE_FILE);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  sqlDbInitPromise = (async () => {
+    const wasmBinary = loadSqlWasmBinary();
+    const SQL = await initSqlJs(wasmBinary ? { wasmBinary } : undefined);
 
-  if (fs.existsSync(SQLITE_FILE)) {
-    try {
-      const fileBuffer = fs.readFileSync(SQLITE_FILE);
-      sqlDbInstance = new SQL.Database(fileBuffer);
-    } catch (e) {
-      console.warn('[SQL] Corrupt database file, initializing fresh:', e);
+    const dir = path.dirname(RUNTIME_SQLITE_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+
+    let loaded = false;
+    if (fs.existsSync(RUNTIME_SQLITE_FILE)) {
+      try {
+        const fileBuffer = fs.readFileSync(RUNTIME_SQLITE_FILE);
+        sqlDbInstance = new SQL.Database(fileBuffer);
+        loaded = true;
+      } catch (e) {
+        console.warn('[SQL] Corrupt runtime database file, re-initializing:', e);
+      }
+    }
+
+    if (!loaded && IS_VERCEL) {
+      for (const seedPath of SEED_SQLITE_CANDIDATES) {
+        if (fs.existsSync(seedPath)) {
+          try {
+            const seedBuffer = fs.readFileSync(seedPath);
+            sqlDbInstance = new SQL.Database(seedBuffer);
+            loaded = true;
+            break;
+          } catch (e) {
+            console.warn('[SQL] Failed to read bundled seed SQLite:', e);
+          }
+        }
+      }
+    }
+
+    if (!loaded || !sqlDbInstance) {
       sqlDbInstance = new SQL.Database();
     }
-  } else {
-    sqlDbInstance = new SQL.Database();
-  }
 
-  // Execute schema
-  const schemaPath = path.resolve(__dirname, 'schema.sql');
-  if (fs.existsSync(schemaPath)) {
-    const schemaSql = fs.readFileSync(schemaPath, 'utf-8');
+    const schemaSql = loadSchemaSql();
     sqlDbInstance.run(schemaSql);
-  }
 
-  return sqlDbInstance;
+    return sqlDbInstance;
+  })();
+
+  try {
+    return await sqlDbInitPromise;
+  } catch (err) {
+    sqlDbInitPromise = null;
+    throw err;
+  }
 }
 
 export function saveSqlDb() {
@@ -46,11 +306,11 @@ export function saveSqlDb() {
   try {
     const data = sqlDbInstance.export();
     const buffer = Buffer.from(data);
-    const dir = path.dirname(SQLITE_FILE);
+    const dir = path.dirname(RUNTIME_SQLITE_FILE);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    fs.writeFileSync(SQLITE_FILE, buffer);
+    fs.writeFileSync(RUNTIME_SQLITE_FILE, buffer);
   } catch (err) {
     console.error('[SQL] Failed to write database to disk:', err);
   }

@@ -47,9 +47,13 @@ class RealtimeClient {
   private currentProjectId: string | null = null;
   private reconnectTimer: any = null;
   private isConnecting = false;
+  private everConnected = false;
+  private consecutiveFailures = 0;
 
   constructor() {
-    this.initWebSocket();
+    if (typeof window !== 'undefined' && typeof WebSocket !== 'undefined') {
+      this.initWebSocket();
+    }
   }
 
   private getWsUrl(): string {
@@ -61,6 +65,7 @@ class RealtimeClient {
 
   private initWebSocket() {
     if (this.isConnecting || (this.ws && this.ws.readyState === WebSocket.OPEN)) return;
+    if (!this.everConnected && this.consecutiveFailures >= 2) return;
     this.isConnecting = true;
 
     try {
@@ -69,6 +74,8 @@ class RealtimeClient {
 
       this.ws.onopen = () => {
         this.isConnecting = false;
+        this.everConnected = true;
+        this.consecutiveFailures = 0;
         if (this.currentUser) {
           this.sendPresence();
         }
@@ -98,6 +105,7 @@ class RealtimeClient {
       this.ws.onclose = () => {
         this.isConnecting = false;
         this.ws = null;
+        this.consecutiveFailures += 1;
         this.scheduleReconnect();
       };
 
@@ -106,15 +114,18 @@ class RealtimeClient {
       };
     } catch {
       this.isConnecting = false;
+      this.consecutiveFailures += 1;
       this.scheduleReconnect();
     }
   }
 
   private scheduleReconnect() {
+    if (!this.everConnected && this.consecutiveFailures >= 2) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    const delayMs = Math.min(3000 * Math.pow(2, Math.max(0, this.consecutiveFailures - 1)), 30000);
     this.reconnectTimer = setTimeout(() => {
       this.initWebSocket();
-    }, 3000);
+    }, delayMs);
   }
 
   public setUser(user: User | null) {
