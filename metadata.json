@@ -1,0 +1,6 @@
+{
+  "name": "CanvrLab - Digital Asset Management & Client Proofing Studio",
+  "description": "Professional digital asset management, coordinate pushpin visual proofing, version comparison, and milestone escrow security suite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-heading: 'Syne', 'Clash Display', -apple-system, sans-serif;
+    --font-body: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'Roboto Mono', monospace;
+    --font-condensed: 'Roboto Condensed', sans-serif;
+    --font-montserrat: 'Montserrat', -apple-system, sans-serif;
+  }
+
+  body {
+    font-family: var(--font-body);
+    @apply antialiased;
+    background-color: #faf9f6;
+  }
+
+  h1, h2, h3, h4, h5, h6, .font-days, .font-heading, .font-clash {
+    font-family: var(--font-heading);
+    letter-spacing: -0.02em;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  .font-condensed {
+    font-family: var(--font-condensed);
+  }
+
+  .font-montserrat {
+    font-family: var(--font-montserrat);
+  }
+}
+
+/* Color System Classes:
+   60%: Crisp White / Off-White Background (#faf9f6 / #ffffff)
+   30%: Balanced Neutral Structure & Warm Gray-Brown Header (#3e3832)
+   10%: Warm Orange Focus Buttons (#f97316 / #ea580c)
+*/
+.bg-offwhite-60 {
+  background-color: #faf9f6;
+}
+
+.bg-gray-brown-header {
+  background-color: #3e3832;
+}
+
+.border-gray-brown {
+  border-color: #554c43;
+}
+
+/* Gray-Brown Ambient Hue Wash & Transparent Blur */
+.gray-brown-hue-blur {
+  background: rgba(62, 56, 50, 0.14);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+.gray-brown-hue-blur-dark {
+  background: rgba(35, 30, 26, 0.55);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+/* Studio Canvas Background Dot Patterns */
+.wan-dot-grid-light,
+.wan-dot-grid-canvas-white {
+  background-color: #f8f6f2; /* clean white-theme canvas background */
+  background-image: radial-gradient(circle, rgba(60, 50, 40, 0.25) 1.5px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+
+.wan-dot-grid-canvas,
+.wan-dot-grid-dark {
+  background-color: #1e1b18; /* rich dark gray-brown charcoal */
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.42) 1.5px, transparent 1.5px);
+  background-size: 24px 24px;
+}
+
+/* Human-Calibrated Easing & Physical Micro-Interactions (Anti-AI Slop) */
+:root {
+  --ease-human-out: cubic-bezier(0.16, 1, 0.3, 1); /* Natural deceleration without cartoon spring */
+  --ease-tactile: cubic-bezier(0.2, 0, 0, 1);     /* Snappy mechanical tactile response */
+}
+
+/* Tactile button mechanical press (human physical keyboard feel instead of rubber balloon) */
+.btn-tactile {
+  transition: transform 120ms var(--ease-human-out), background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+.btn-tactile:active {
+  transform: translateY(0.5px) scale(0.985);
+}
+
+/* Grounded, Refined Surface Materials (Subtle Neutral Translucency with Crisp Hairlines) */
+.liquid-glass {
+  background-color: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(12px) saturate(110%);
+  -webkit-backdrop-filter: blur(12px) saturate(110%);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 
+    0 1px 3px 0 rgba(0, 0, 0, 0.04),
+    0 4px 14px -2px rgba(0, 0, 0, 0.06);
+}
+
+.liquid-glass-dark {
+  background-color: rgba(22, 18, 14, 0.92);
+  backdrop-filter: blur(12px) saturate(110%);
+  -webkit-backdrop-filter: blur(12px) saturate(110%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 
+    0 1px 3px 0 rgba(0, 0, 0, 0.4),
+    0 8px 24px -4px rgba(0, 0, 0, 0.55);
+}
+
+.liquid-glass-card {
+  background-color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+}
+
+.liquid-glass-card-dark {
+  background-color: rgba(26, 21, 17, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 8px -1px rgba(0, 0, 0, 0.4);
+}
+
+/* Custom scrollbars in warm neutral with crisp tactile thumb */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.35);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.65);
+}
