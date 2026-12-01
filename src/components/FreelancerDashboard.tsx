@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDeviceScreen } from '../hooks/useDeviceScreen';
 import { 
   LayoutGrid, 
   LayoutTemplate, 
@@ -71,6 +72,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
   onSimulatePushPin,
 }) => {
   const isDark = theme === 'dark';
+  const { dimensions } = useDeviceScreen();
   const [searchQuery, setSearchQuery] = useState('');
   const [stageFilter, setStageFilter] = useState<'all' | 'awaiting_client_review' | 'approved'>('all');
   const [viewMode, setViewMode] = useState<ArrangementStyle>('grid');
@@ -129,10 +131,16 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
   };
 
   return (
-    <div className={`min-h-[calc(100vh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors select-none ${
-      isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
-    }`}>
-      <div className="max-w-7xl mx-auto space-y-8 sm:space-y-10">
+    <div
+      style={{
+        paddingLeft: `${dimensions.pagePaddingX}px`,
+        paddingRight: `${dimensions.pagePaddingX}px`,
+      }}
+      className={`min-h-[calc(100dvh-4rem)] py-4 sm:py-6 lg:py-8 transition-colors select-none ${
+        isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
+      }`}
+    >
+      <div style={{ maxWidth: dimensions.pageMaxWidth }} className="mx-auto space-y-8 sm:space-y-10">
         
         {/* 1. Welcome Back User Island Box */}
         <div className={`p-6 sm:p-8 rounded-3xl border transition-all shadow-sm ${
@@ -222,7 +230,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
             </div>
 
             {/* Center: Real-Time Event Ticker (Merged Latest Event) */}
-            <div className="flex-1 min-w-[200px] flex items-center gap-2 overflow-hidden px-1">
+            <div className="flex-1 min-w-0 sm:min-w-[200px] flex items-center gap-2 overflow-hidden px-1">
               <span className="text-[10px] font-mono uppercase tracking-wider text-[#f97316] font-bold shrink-0 flex items-center gap-1">
                 <Activity className="w-3 h-3 shrink-0" />
                 <span className="hidden lg:inline">Latest:</span>

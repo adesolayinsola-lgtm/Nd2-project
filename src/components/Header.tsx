@@ -57,7 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeView = 'dashboard',
 }) => {
   const isDark = theme === 'dark';
-  const { isMobile } = useDeviceScreen();
+  const { isMobile, isSmallMobile, isLaptop, dimensions } = useDeviceScreen();
 
   // Projects Switcher Dropdown
   const [isProjectsMenuOpen, setIsProjectsMenuOpen] = useState(false);
@@ -154,12 +154,18 @@ export const Header: React.FC<HeaderProps> = ({
   const isUserUnauthenticated = isLoggedOut || !currentUser;
 
   return (
-    <header className="sticky top-0 z-40 px-2 sm:px-4 lg:px-6 py-2 sm:py-3 select-none pointer-events-none">
-      <div className={`max-w-7xl mx-auto backdrop-blur-md rounded-2xl px-3 sm:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 pointer-events-auto transition-colors ${
-        isDark 
-          ? 'bg-[#2a241e]/95 border border-[#443a30] shadow-xl text-[#f5efe8]' 
-          : 'bg-white/95 border border-stone-200 shadow-sm text-stone-900'
-      }`}>
+    <header className="sticky top-0 z-40 px-2 sm:px-4 lg:px-6 py-2 sm:py-2.5 select-none pointer-events-none">
+      <div
+        style={{
+          height: `${dimensions.headerHeight}px`,
+          maxWidth: dimensions.pageMaxWidth,
+        }}
+        className={`mx-auto backdrop-blur-md rounded-2xl px-2.5 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 pointer-events-auto transition-colors ${
+          isDark
+            ? 'bg-[#2a241e]/95 border border-[#443a30] shadow-xl text-[#f5efe8]'
+            : 'bg-white/95 border border-stone-200 shadow-sm text-stone-900'
+        }`}
+      >
         
         {/* Left Side: Menu Trigger, Brand Wordmark, Project Switcher & Navigation Tabs */}
         <div className="flex items-center gap-2.5 sm:gap-4 shrink-0 min-w-0">
@@ -206,7 +212,7 @@ export const Header: React.FC<HeaderProps> = ({
             className="group text-left cursor-pointer flex items-center gap-2 shrink-0"
             title="CanvrLab Studio"
           >
-            <div className="flex items-center font-heading font-extrabold text-xl sm:text-2xl tracking-tight">
+            <div className="flex items-center font-heading font-extrabold text-lg sm:text-xl lg:text-2xl tracking-tight">
               <span className={`${isDark ? 'text-[#f5efe8]' : 'text-black'} group-hover:text-[#f97316] transition-colors`}>Canvr</span>
               <span className="text-[#f97316]">Lab</span>
             </div>
@@ -214,18 +220,18 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Active Deliverable Switcher (When in Canvas View) */}
           {activeProject && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <div className="relative">
                 <button
                   onClick={() => setIsProjectsMenuOpen(!isProjectsMenuOpen)}
-                  className={`h-8 flex items-center gap-2 px-3 rounded-xl border text-xs font-mono font-bold transition-colors cursor-pointer ${
+                  className={`h-8 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 rounded-xl border text-xs font-mono font-bold transition-colors cursor-pointer ${
                     isDark 
                       ? 'border-[#554c43] bg-[#2e2924] text-[#f5efe8] hover:bg-[#38312b]' 
                       : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
                   }`}
                 >
-                  <span className="text-[#f97316] font-mono text-[10px]">PROJECT</span>
-                  <span className="max-w-[120px] sm:max-w-[180px] truncate">{activeProject.title}</span>
+                  {!isMobile && <span className="text-[#f97316] font-mono text-[10px]">PROJECT</span>}
+                  <span className={`${isSmallMobile ? 'max-w-[80px]' : 'max-w-[115px] sm:max-w-[180px]'} truncate`}>{activeProject.title}</span>
                   <span className="opacity-50 text-[10px]">▼</span>
                 </button>
 
@@ -265,7 +271,7 @@ export const Header: React.FC<HeaderProps> = ({
           {!activeProject && (
             <nav
               ref={navRef}
-              className={`relative hidden lg:flex items-center gap-1 pl-3 border-l ${
+              className={`relative hidden lg:flex items-center ${isLaptop ? 'gap-0.5 pl-2.5' : 'gap-1 pl-3'} border-l ${
                 isDark ? 'border-[#554c43]' : 'border-stone-200'
               }`}
             >
@@ -293,7 +299,7 @@ export const Header: React.FC<HeaderProps> = ({
                       tabRefs.current[tab.id] = el;
                     }}
                     onClick={() => navigateTo(tab.id as AppView)}
-                    className={`relative z-10 h-7.5 px-3 rounded-lg text-xs font-heading font-bold transition-colors duration-150 flex items-center justify-center text-center leading-none cursor-pointer select-none ${
+                    className={`relative z-10 h-7.5 ${isLaptop ? 'px-2.5' : 'px-3'} rounded-lg text-xs font-heading font-bold transition-colors duration-150 flex items-center justify-center text-center leading-none cursor-pointer select-none ${
                       isActive
                         ? isDark ? 'text-[#f5efe8]' : 'text-black'
                         : isDark ? 'text-[#d6cec5] hover:text-white' : 'text-stone-600 hover:text-black'
@@ -309,14 +315,14 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Right Side: Auth Buttons (Sign In / Register) OR Profile Avatar (When Signed In) */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           
           {isUserUnauthenticated ? (
             /* Unauthenticated View: Sign in & Register buttons route to dedicated Login Page */
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 onClick={() => navigateTo('login')}
-                className={`h-8.5 px-3.5 rounded-xl text-xs font-heading font-semibold transition-colors duration-140 cursor-pointer ${
+                className={`h-8.5 ${isSmallMobile ? 'px-2.5' : 'px-3.5'} rounded-xl text-xs font-heading font-semibold transition-colors duration-140 cursor-pointer ${
                   isDark 
                     ? 'text-[#f5efe8] hover:text-white hover:bg-[#524941]/60' 
                     : 'text-stone-700 hover:text-black hover:bg-stone-100'
@@ -327,7 +333,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
               <button
                 onClick={() => navigateTo('login')}
-                className="h-8.5 px-4 rounded-xl text-xs font-heading font-bold text-white bg-[#f97316] hover:bg-[#ea580c] transition-all duration-140 ease-out shadow-xs active:scale-[0.985] active:translate-y-[0.5px] cursor-pointer flex items-center justify-center"
+                className={`h-8.5 ${isSmallMobile ? 'px-3' : 'px-4'} rounded-xl text-xs font-heading font-bold text-white bg-[#f97316] hover:bg-[#ea580c] transition-all duration-140 ease-out shadow-xs active:scale-[0.985] active:translate-y-[0.5px] cursor-pointer flex items-center justify-center`}
                 title="Register for a new account"
               >
                 Register

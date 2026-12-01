@@ -111,8 +111,17 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   const isDark = theme === 'dark';
   const activeAsset: Asset = project.assets.find((a) => a.is_active) || project.assets[0];
 
-  // Auto Device Detection
-  const { isMobile, isSmallMobile, isTablet, orientation, width: screenWidth, height: screenHeight } = useDeviceScreen();
+  // Auto Device Detection & Calibrated Dimensions
+  const {
+    deviceType,
+    isMobile,
+    isSmallMobile,
+    isTablet,
+    isLaptop,
+    isCompactHeight,
+    orientation,
+    dimensions,
+  } = useDeviceScreen();
 
   // Tool Modes
   const [toolMode, setToolMode] = useState<MarkupType | 'pan'>('pin');
@@ -372,15 +381,16 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   const autoFitArtworkToScreen = () => {
     if (!containerRef.current) return;
     const container = containerRef.current;
-    const paddingX = isMobile ? 16 : 48;
-    const paddingY = isMobile ? 16 : 48;
+    const paddingX = dimensions.canvasPadding * 2;
+    const paddingY = dimensions.canvasPadding * 2 + (isMobile ? 56 : 0);
     const containerWidth = container.clientWidth - paddingX;
     const containerHeight = container.clientHeight - paddingY;
 
     if (containerWidth > 0 && containerHeight > 0 && assetWidth > 0 && assetHeight > 0) {
       const scaleX = containerWidth / assetWidth;
       const scaleY = containerHeight / assetHeight;
-      const fitScale = Math.min(scaleX, scaleY, isMobile ? 0.95 : 1.15);
+      const maxFit = isMobile ? 0.95 : isLaptop ? 1.05 : 1.15;
+      const fitScale = Math.min(scaleX, scaleY, maxFit);
       const clampedZoom = Math.max(0.35, Math.min(2.0, parseFloat(fitScale.toFixed(2))));
       setZoomLevel(clampedZoom);
       setPanOffset({ x: 0, y: 0 });
@@ -389,7 +399,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
 
   useEffect(() => {
     autoFitArtworkToScreen();
-  }, [activeAsset?.id, isMobile, orientation]);
+  }, [activeAsset?.id, deviceType, orientation]);
 
   const nextPinNumber = activeAsset && activeAsset.annotations.length > 0
     ? Math.max(...activeAsset.annotations.map((p) => p.pin_number)) + 1
@@ -798,24 +808,26 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
       isDark ? 'bg-[#080706] text-[#f7f2eb]' : 'bg-[#fdfbf7] text-[#1c1611]'
     }`}>
       
-      {/* 1. Studio Top Control Bar (Blends with Left Island #2e2924) */}
-      <div className="h-14 px-3 sm:px-5 bg-[#2e2924] border-b border-[#554c43] text-[#f5efe8] flex items-center justify-between gap-2 sm:gap-4 shrink-0 transition-colors">
+      {/* 1. Studio Top Control Bar (Responsive for Mobile Wrapping & Compact Laptop Widths) */}
+      <div className="min-h-14 py-2 md:py-0 md:h-14 px-2.5 sm:px-4 lg:px-5 bg-[#2e2924] border-b border-[#554c43] text-[#f5efe8] flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-3 shrink-0 transition-colors">
         
         {/* Left: Back & High-Contrast Project Title + Version Selector + Compartment Trigger */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 md:flex-initial">
           <button
             onClick={onBack}
-            className="p-1.5 px-2.5 rounded-xl text-xs font-heading font-bold flex items-center gap-1.5 transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] text-white shadow-xs cursor-pointer"
+            className="p-1.5 px-2 sm:px-2.5 rounded-xl text-xs font-heading font-bold flex items-center gap-1.5 transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] text-white shadow-xs cursor-pointer shrink-0"
             title="Return to Projects Studio"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Projects</span>
+            <span className="hidden lg:inline">Projects</span>
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto no-scrollbar">
             {/* High Contrast Project Title */}
             <span
-              className="text-sm sm:text-base font-heading font-black text-white tracking-tight truncate max-w-[180px] sm:max-w-[280px]"
+              className={`text-xs sm:text-sm lg:text-base font-heading font-black text-white tracking-tight truncate ${
+                isSmallMobile ? 'max-w-[100px]' : isMobile ? 'max-w-[135px]' : isLaptop ? 'max-w-[160px]' : 'max-w-[240px]'
+              }`}
               style={{ fontFamily: "'Clash Display', -apple-system, sans-serif" }}
             >
               {project.title}
@@ -851,26 +863,26 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
             </div>
 
             {/* Subtly Placed Stage Badge */}
-            {getStageBadge()}
+            <span className="hidden sm:inline-flex shrink-0">{getStageBadge()}</span>
 
             {/* Slide-down compartment trigger */}
             <button
               onClick={() => setIsProjectDetailsOpen(!isProjectDetailsOpen)}
-              className={`px-2.5 py-1 rounded-xl border text-xs font-heading font-bold flex items-center gap-1 transition-all cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-xl border text-xs font-heading font-bold flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
                 isProjectDetailsOpen
                   ? 'bg-[#585048] text-white border-[#6b6055]'
                   : 'bg-[#221d18] border-[#554c43] text-stone-300 hover:text-white'
               }`}
               title="Toggle Project Details Compartment"
             >
-              <span>Details</span>
+              <span>{isSmallMobile ? 'Info' : 'Details'}</span>
               <span className="text-[10px] opacity-70">{isProjectDetailsOpen ? '▲' : '▼'}</span>
             </button>
 
             {/* Team Members & Presence Button */}
             <button
               onClick={() => setIsTeamModalOpen(true)}
-              className="px-2.5 py-1 rounded-xl border border-[#554c43] bg-[#221d18] text-stone-200 hover:text-white hover:bg-[#2d2722] text-xs font-heading font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+              className="hidden sm:flex px-2.5 py-1 rounded-xl border border-[#554c43] bg-[#221d18] text-stone-200 hover:text-white hover:bg-[#2d2722] text-xs font-heading font-bold items-center gap-1.5 transition-all cursor-pointer shadow-xs shrink-0"
               title="Manage Team Members & Active Presence"
             >
               <div className="flex -space-x-1.5 items-center">
@@ -881,14 +893,14 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                   {project.client_name ? project.client_name.charAt(0) : 'C'}
                 </div>
               </div>
-              <span className="hidden sm:inline">Team</span>
+              <span className="hidden lg:inline">Team</span>
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Live collaborators active" />
             </button>
           </div>
         </div>
 
         {/* Right: Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
           
           {/* Approve Button */}
           <button
@@ -985,220 +997,239 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
       {/* 2. Main Review Stage: Moveable & Pannable Canvas with Left Floating Vertical Tool Island */}
       <div className="flex-1 flex overflow-hidden relative">
         
-        {/* Figma-Inspired Floating Tool Island (Enlarged for Desktop/Laptop) */}
-        <div className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2 sm:gap-3 p-2.5 sm:p-3 lg:p-3.5 rounded-2xl sm:rounded-3xl bg-[#1a1510]/95 backdrop-blur-xl border border-stone-700/70 shadow-[0_25px_60px_rgba(0,0,0,0.65)] text-white select-none transition-all">
-          
-          {/* Tool Modes Group */}
-          <div className="flex flex-col gap-1.5 p-1 rounded-2xl bg-black/30 border border-white/5">
-            {/* 1. Pushpin */}
-            <button
-              onClick={() => {
-                setToolMode('pin');
-                setPendingCoords(null);
-                setSelectedPinId(null);
-              }}
-              className={`relative group w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                toolMode === 'pin'
-                  ? 'bg-[#f97316] text-white shadow-xs'
-                  : 'text-stone-300 hover:text-white hover:bg-white/10'
-              }`}
-              title="Pushpin Tool [P]"
+        {/* Adaptive Tool Dock: Bottom Horizontal Dock on Mobile, Compact/Full Left Island on Tablet/Laptop/Desktop */}
+        {(() => {
+          const isBottomDock = dimensions.toolbarLayout === 'bottom-dock';
+          const isCompactRail = isBottomDock || isLaptop || isTablet || isCompactHeight;
+          const btnSize = isCompactRail
+            ? 'w-9 h-9 rounded-xl shrink-0'
+            : 'w-11 h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl shrink-0';
+          const iconSize = isCompactRail ? 'w-4 h-4' : 'w-5 h-5';
+
+          return (
+            <div
+              className={
+                isBottomDock
+                  ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-row items-center gap-1.5 p-1.5 rounded-2xl max-w-[95vw] overflow-x-auto bg-[#1a1510]/95 backdrop-blur-xl border border-stone-700/70 shadow-2xl text-white select-none'
+                  : `absolute left-3 lg:left-5 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center ${
+                      isCompactRail ? 'gap-1.5 p-2 rounded-2xl' : 'gap-2.5 p-3 rounded-3xl'
+                    } bg-[#1a1510]/95 backdrop-blur-xl border border-stone-700/70 shadow-2xl text-white select-none transition-all max-h-[calc(100%-1.5rem)] overflow-y-auto`
+              }
             >
-              <MapPin className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
+              {/* Tool Modes Group */}
+              <div className={`flex ${isBottomDock ? 'flex-row' : 'flex-col'} gap-1 p-1 rounded-xl bg-black/30 border border-white/5 shrink-0`}>
+                <button
+                  onClick={() => {
+                    setToolMode('pin');
+                    setPendingCoords(null);
+                    setSelectedPinId(null);
+                  }}
+                  className={`relative group ${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    toolMode === 'pin'
+                      ? 'bg-[#f97316] text-white shadow-xs'
+                      : 'text-stone-300 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Pushpin Tool [P]"
+                >
+                  <MapPin className={iconSize} />
+                </button>
 
-            {/* 2. Box */}
-            <button
-              onClick={() => {
-                setToolMode('box');
-                setPendingCoords(null);
-                setSelectedPinId(null);
-              }}
-              className={`relative group w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                toolMode === 'box'
-                  ? 'bg-[#f97316] text-white shadow-xs'
-                  : 'text-stone-300 hover:text-white hover:bg-white/10'
-              }`}
-              title="Box Annotation [B]"
-            >
-              <Square className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
+                <button
+                  onClick={() => {
+                    setToolMode('box');
+                    setPendingCoords(null);
+                    setSelectedPinId(null);
+                  }}
+                  className={`relative group ${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    toolMode === 'box'
+                      ? 'bg-[#f97316] text-white shadow-xs'
+                      : 'text-stone-300 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Box Annotation [B]"
+                >
+                  <Square className={iconSize} />
+                </button>
 
-            {/* 3. Freehand Draw */}
-            <button
-              onClick={() => {
-                setToolMode('freehand');
-                setPendingCoords(null);
-                setSelectedPinId(null);
-              }}
-              className={`relative group w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                toolMode === 'freehand'
-                  ? 'bg-[#f97316] text-white shadow-xs'
-                  : 'text-stone-300 hover:text-white hover:bg-white/10'
-              }`}
-              title="Freehand Draw [F]"
-            >
-              <Pencil className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
+                <button
+                  onClick={() => {
+                    setToolMode('freehand');
+                    setPendingCoords(null);
+                    setSelectedPinId(null);
+                  }}
+                  className={`relative group ${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    toolMode === 'freehand'
+                      ? 'bg-[#f97316] text-white shadow-xs'
+                      : 'text-stone-300 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Freehand Draw [F]"
+                >
+                  <Pencil className={iconSize} />
+                </button>
 
-            {/* 4. Pan / Move */}
-            <button
-              onClick={() => {
-                setToolMode('pan');
-                setPendingCoords(null);
-              }}
-              className={`relative group w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                toolMode === 'pan'
-                  ? 'bg-[#f97316] text-white shadow-xs'
-                  : 'text-stone-300 hover:text-white hover:bg-white/10'
-              }`}
-              title="Pan / Move Canvas [H]"
-            >
-              <Hand className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
-          </div>
+                <button
+                  onClick={() => {
+                    setToolMode('pan');
+                    setPendingCoords(null);
+                  }}
+                  className={`relative group ${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    toolMode === 'pan'
+                      ? 'bg-[#f97316] text-white shadow-xs'
+                      : 'text-stone-300 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Pan / Move Canvas [H]"
+                >
+                  <Hand className={iconSize} />
+                </button>
+              </div>
 
-          <div className="w-8 sm:w-9 lg:w-10 h-px bg-stone-700/60 my-0.5" />
+              <div className={isBottomDock ? 'w-px h-7 bg-stone-700/60 shrink-0' : 'w-8 h-px bg-stone-700/60 my-0.5 shrink-0'} />
 
-          {/* Zoom Controls */}
-          <div className="flex flex-col items-center gap-1">
-            <button
-              onClick={() => setZoomLevel((z) => Math.min(2.5, parseFloat((z + 0.25).toFixed(2))))}
-              className="w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center text-stone-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              title="Zoom In"
-            >
-              <ZoomIn className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
+              {/* Zoom Controls */}
+              <div className={`flex ${isBottomDock ? 'flex-row' : 'flex-col'} items-center gap-1 shrink-0`}>
+                <button
+                  onClick={() => setZoomLevel((z) => Math.min(2.5, parseFloat((z + 0.25).toFixed(2))))}
+                  className={`${btnSize} flex items-center justify-center text-stone-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer`}
+                  title="Zoom In"
+                >
+                  <ZoomIn className={iconSize} />
+                </button>
 
-            <button
-              onClick={() => {
-                setZoomLevel(1);
-                setPanOffset({ x: 0, y: 0 });
-              }}
-              className="w-10 h-7 sm:w-11 sm:h-8 lg:w-12 lg:h-9 rounded-lg lg:rounded-xl text-[11px] font-mono font-bold text-amber-400 hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
-              title="Reset Zoom (100%)"
-            >
-              {Math.round(zoomLevel * 100)}%
-            </button>
+                <button
+                  onClick={() => {
+                    setZoomLevel(1);
+                    setPanOffset({ x: 0, y: 0 });
+                  }}
+                  className={`${isCompactRail ? 'w-9 h-7 text-[10px]' : 'w-11 h-8 text-[11px]'} rounded-lg font-mono font-bold text-amber-400 hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0`}
+                  title="Reset Zoom (100%)"
+                >
+                  {Math.round(zoomLevel * 100)}%
+                </button>
 
-            <button
-              onClick={() => setZoomLevel((z) => Math.max(0.5, parseFloat((z - 0.25).toFixed(2))))}
-              className="w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center text-stone-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              title="Zoom Out"
-            >
-              <ZoomOut className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
-          </div>
+                <button
+                  onClick={() => setZoomLevel((z) => Math.max(0.5, parseFloat((z - 0.25).toFixed(2))))}
+                  className={`${btnSize} flex items-center justify-center text-stone-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer`}
+                  title="Zoom Out"
+                >
+                  <ZoomOut className={iconSize} />
+                </button>
+              </div>
 
-          <div className="w-8 sm:w-9 lg:w-10 h-px bg-stone-700/60 my-0.5" />
+              <div className={isBottomDock ? 'w-px h-7 bg-stone-700/60 shrink-0' : 'w-8 h-px bg-stone-700/60 my-0.5 shrink-0'} />
 
-          {/* Canvas View Toggles */}
-          <div className="flex flex-col gap-1.5 p-1 rounded-2xl bg-black/20 border border-white/5">
-            <button
-              onClick={() => setShowRulers(!showRulers)}
-              className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                showRulers
-                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/50 shadow-xs'
-                  : 'text-stone-400 hover:text-white hover:bg-white/10'
-              }`}
-              title="Toggle Metric Rulers [R]"
-            >
-              <Ruler className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
+              {/* Canvas View Toggles */}
+              <div className={`flex ${isBottomDock ? 'flex-row' : 'flex-col'} gap-1 p-1 rounded-xl bg-black/20 border border-white/5 shrink-0`}>
+                <button
+                  onClick={() => setShowRulers(!showRulers)}
+                  className={`${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    showRulers
+                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/50 shadow-xs'
+                      : 'text-stone-400 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Toggle Metric Rulers [R]"
+                >
+                  <Ruler className={iconSize} />
+                </button>
 
-            <button
-              onClick={() => setShowGridLines(!showGridLines)}
-              className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                showGridLines
-                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/50 shadow-xs'
-                  : 'text-stone-400 hover:text-white hover:bg-white/10'
-              }`}
-              title="Toggle Sizing Grid [G]"
-            >
-              <Grid className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-            </button>
+                <button
+                  onClick={() => setShowGridLines(!showGridLines)}
+                  className={`${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    showGridLines
+                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/50 shadow-xs'
+                      : 'text-stone-400 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Toggle Sizing Grid [G]"
+                >
+                  <Grid className={iconSize} />
+                </button>
 
-            <button
-              onClick={() => setShowPins(!showPins)}
-              className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                showPins
-                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 shadow-xs'
-                  : 'text-stone-400 hover:text-white hover:bg-white/10'
-              }`}
-              title={showPins ? 'Hide Pins' : 'Show Pins'}
-            >
-              {showPins ? <Eye className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" /> : <EyeOff className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />}
-            </button>
+                <button
+                  onClick={() => setShowPins(!showPins)}
+                  className={`${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                    showPins
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 shadow-xs'
+                      : 'text-stone-400 hover:text-white hover:bg-white/10'
+                  }`}
+                  title={showPins ? 'Hide Pins' : 'Show Pins'}
+                >
+                  {showPins ? <Eye className={iconSize} /> : <EyeOff className={iconSize} />}
+                </button>
 
-            {/* Watermark Popover Trigger */}
-            <div className="relative">
-              <button
-                onClick={() => setIsWatermarkMenuOpen(!isWatermarkMenuOpen)}
-                className={`w-10 h-10 sm:w-11 sm:h-11 lg:w-12 lg:h-12 rounded-xl lg:rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                  showWatermark || isWatermarkMenuOpen
-                    ? 'bg-rose-500/20 text-rose-400 border border-rose-500/50 shadow-xs'
-                    : 'text-stone-400 hover:text-white hover:bg-white/10'
-                }`}
-                title="Watermark Settings"
-              >
-                <ShieldAlert className="w-4 h-4 sm:w-5 sm:h-5 lg:w-5 lg:h-5" />
-              </button>
-
-            {/* Popover Menu alongside left bar */}
-            {isWatermarkMenuOpen && (
-              <div 
-                className={`absolute left-12 bottom-0 w-72 p-4 rounded-2xl border shadow-2xl z-50 text-xs space-y-4 animate-in fade-in slide-in-from-left-2 ${
-                  isDark ? 'bg-[#18120c] border-stone-700 text-[#f7f2eb]' : 'bg-white border-stone-300 text-stone-900'
-                }`}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-center justify-between pb-2 border-b border-black/10 dark:border-white/10">
-                  <span className="font-heading font-bold text-xs text-amber-500">Watermark Settings</span>
+                {/* Watermark Popover Trigger */}
+                <div className="relative">
                   <button
-                    onClick={() => setIsWatermarkMenuOpen(false)}
-                    className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-stone-400 hover:text-white"
+                    onClick={() => setIsWatermarkMenuOpen(!isWatermarkMenuOpen)}
+                    className={`${btnSize} flex items-center justify-center transition-all cursor-pointer ${
+                      showWatermark || isWatermarkMenuOpen
+                        ? 'bg-rose-500/20 text-rose-400 border border-rose-500/50 shadow-xs'
+                        : 'text-stone-400 hover:text-white hover:bg-white/10'
+                    }`}
+                    title="Watermark Settings"
                   >
-                    <X className="w-4 h-4" />
+                    <ShieldAlert className={iconSize} />
                   </button>
-                </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[11px]">Watermark Overlay</span>
-                    <button
-                      onClick={() => setShowWatermark(!showWatermark)}
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold ${
-                        showWatermark ? 'bg-amber-500 text-stone-950' : 'bg-stone-500/20 text-stone-400'
-                      }`}
+                  {isWatermarkMenuOpen && (
+                    <div
+                      className={`${
+                        isBottomDock
+                          ? 'fixed bottom-16 left-1/2 -translate-x-1/2 w-[min(18rem,calc(100vw-1.5rem))]'
+                          : 'absolute left-12 bottom-0 w-72'
+                      } p-4 rounded-2xl border shadow-2xl z-50 text-xs space-y-4 animate-in fade-in`}
+                      style={{
+                        backgroundColor: isDark ? '#18120c' : '#ffffff',
+                        borderColor: isDark ? '#44403c' : '#d6d3d1',
+                        color: isDark ? '#f7f2eb' : '#1c1917',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {showWatermark ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-
-                  {showWatermark && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[10px] font-mono opacity-80">
-                        <span>Opacity</span>
-                        <span>{Math.round(watermarkOpacity * 100)}%</span>
+                      <div className="flex items-center justify-between pb-2 border-b border-black/10 dark:border-white/10">
+                        <span className="font-heading font-bold text-xs text-amber-500">Watermark Settings</span>
+                        <button
+                          onClick={() => setIsWatermarkMenuOpen(false)}
+                          className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-stone-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                      <input
-                        type="range"
-                        min="0.01"
-                        max="0.40"
-                        step="0.01"
-                        value={watermarkOpacity}
-                        onChange={(e) => setWatermarkOpacity(parseFloat(e.target.value))}
-                        className="w-full accent-amber-500 cursor-pointer h-1.5"
-                      />
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[11px]">Watermark Overlay</span>
+                          <button
+                            onClick={() => setShowWatermark(!showWatermark)}
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold cursor-pointer ${
+                              showWatermark ? 'bg-amber-500 text-stone-950' : 'bg-stone-500/20 text-stone-400'
+                            }`}
+                          >
+                            {showWatermark ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+
+                        {showWatermark && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px] font-mono opacity-80">
+                              <span>Opacity</span>
+                              <span>{Math.round(watermarkOpacity * 100)}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min="0.01"
+                              max="0.40"
+                              step="0.01"
+                              value={watermarkOpacity}
+                              onChange={(e) => setWatermarkOpacity(parseFloat(e.target.value))}
+                              className="w-full accent-amber-500 cursor-pointer h-1.5"
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
               </div>
-            )}
-          </div>
-
-        </div>
-      </div>
+            </div>
+          );
+        })()}
         
         {/* The Central Canvas Review Stage */}
         <div 
@@ -1213,7 +1244,11 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
           onTouchMove={handleStageTouchMove}
           onTouchEnd={handleStageEnd}
           onWheel={handleWheel}
-          className={`flex-1 relative overflow-hidden flex items-center justify-center p-4 sm:p-10 transition-colors wan-dot-grid-canvas-white ${
+          style={{
+            padding: `${dimensions.canvasPadding}px`,
+            paddingBottom: isMobile ? `${dimensions.canvasPadding + 56}px` : `${dimensions.canvasPadding}px`,
+          }}
+          className={`flex-1 relative overflow-hidden flex items-center justify-center transition-colors wan-dot-grid-canvas-white ${
             toolMode === 'pan' || isSpacePressed
               ? isPanning
                 ? 'cursor-grabbing'
@@ -1246,13 +1281,17 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                 cursorPos={cursorPos}
               />
 
-              {/* 2. The Main Rendered Image Asset */}
+              {/* 2. The Main Rendered Image Asset (Calibrated to Detected Screen Dimensions) */}
               <img
                 ref={imageRef}
                 src={activeAsset ? activeAsset.preview_url : ''}
                 alt={activeAsset ? activeAsset.file_name : 'Proof asset'}
                 draggable={false}
-                className="max-h-[75vh] max-w-[88vw] w-auto h-auto object-contain pointer-events-none rounded-2xl block"
+                style={{
+                  maxHeight: dimensions.canvasMaxHeight,
+                  maxWidth: dimensions.canvasMaxWidth,
+                }}
+                className="w-auto h-auto object-contain pointer-events-none rounded-2xl block"
               />
 
               {/* 3. Subtle Watermark Overlay */}
@@ -1467,16 +1506,26 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                     coordY={pendingCoords.y}
                   />
 
-                  {/* Moveable Revision Box with Pointer Capture Dragging & Liquid Glass */}
-                  <div 
-                    style={{
-                      transform: `translate(${popoverOffset.x}px, ${popoverOffset.y}px)`,
-                    }}
-                    className={`w-84 rounded-3xl border shadow-2xl p-4 transition-shadow ${
-                      pendingCoords.y > 65 ? '-translate-y-full -mt-16' : 'mt-4'
-                    } ${
-                      pendingCoords.x > 70 ? '-translate-x-3/4' : pendingCoords.x < 30 ? '-translate-x-1/4' : '-translate-x-1/2'
-                    } ${
+                  {/* Moveable Revision Box (Bottom Sheet on Mobile, Coordinate-Anchored Popover on Desktop/Laptop) */}
+                  <div
+                    style={
+                      isMobile
+                        ? undefined
+                        : { transform: `translate(${popoverOffset.x}px, ${popoverOffset.y}px)` }
+                    }
+                    className={`${
+                      isMobile
+                        ? 'fixed inset-x-3 bottom-20 z-[70] max-w-md mx-auto w-auto'
+                        : `w-84 ${
+                            pendingCoords.y > 65 ? '-translate-y-full -mt-16' : 'mt-4'
+                          } ${
+                            pendingCoords.x > 70
+                              ? '-translate-x-3/4'
+                              : pendingCoords.x < 30
+                              ? '-translate-x-1/4'
+                              : '-translate-x-1/2'
+                          }`
+                    } rounded-2xl border shadow-2xl p-4 transition-shadow ${
                       isDark
                         ? 'liquid-glass-card-dark border-white/15 text-[#f7f2eb]'
                         : 'liquid-glass-card border-stone-200/80 text-[#1c1611]'
@@ -1618,18 +1667,24 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                   onTouchStart={(e) => e.stopPropagation()}
                 >
                   <div
-                    style={{
-                      transform: `translate(${detailPopoverOffset.x}px, ${detailPopoverOffset.y}px)`,
-                    }}
-                    className={`w-80 sm:w-92 rounded-3xl border shadow-2xl p-4 transition-all animate-in fade-in zoom-in-95 duration-150 ${
-                      selectedPin.coord_y > 60 ? '-translate-y-full -mt-14' : 'mt-4'
-                    } ${
-                      selectedPin.coord_x > 70
-                        ? '-translate-x-3/4'
-                        : selectedPin.coord_x < 30
-                        ? '-translate-x-1/4'
-                        : '-translate-x-1/2'
-                    } ${
+                    style={
+                      isMobile
+                        ? undefined
+                        : { transform: `translate(${detailPopoverOffset.x}px, ${detailPopoverOffset.y}px)` }
+                    }
+                    className={`${
+                      isMobile
+                        ? 'fixed inset-x-3 bottom-20 z-[70] max-w-md mx-auto w-auto'
+                        : `w-80 sm:w-92 ${
+                            selectedPin.coord_y > 60 ? '-translate-y-full -mt-14' : 'mt-4'
+                          } ${
+                            selectedPin.coord_x > 70
+                              ? '-translate-x-3/4'
+                              : selectedPin.coord_x < 30
+                              ? '-translate-x-1/4'
+                              : '-translate-x-1/2'
+                          }`
+                    } rounded-2xl border shadow-2xl p-4 transition-all animate-in fade-in zoom-in-95 duration-150 ${
                       isDark
                         ? 'liquid-glass-card-dark border-white/15 text-[#f7f2eb]'
                         : 'liquid-glass-card border-stone-200/80 text-[#1c1611]'
@@ -1896,13 +1951,18 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
 
         </div>
 
-        {/* 4. Collapsible Feedback Drawer on Right */}
+        {/* 4. Collapsible Feedback Drawer (Overlay Sheet on Mobile, Calibrated Side Panel on Tablet/Laptop/Desktop) */}
         {isSidebarOpen && (
           <div 
             data-pin-comment-thread="true"
             onMouseDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
-            className={`w-80 sm:w-96 max-w-[95vw] border-l flex flex-col shrink-0 shadow-2xl transition-all z-30 ${
+            style={isMobile ? undefined : { width: `${dimensions.sidebarWidth}px` }}
+            className={`${
+              isMobile
+                ? 'fixed inset-0 z-50 w-full'
+                : 'border-l shrink-0 z-30'
+            } flex flex-col shadow-2xl transition-all ${
               isDark ? 'bg-[#0f0c08] border-stone-800' : 'bg-white border-stone-200'
             }`}
           >

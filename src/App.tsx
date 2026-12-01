@@ -71,8 +71,8 @@ const DEFAULT_CLIENT: User = {
 };
 
 export default function App() {
-  // Real-time device screen detection (Mobile, Tablet, Desktop, Touch, Orientation)
-  const { isMobile, isSmallMobile, isTablet, isDesktop, width: screenWidth, orientation } = useDeviceScreen();
+  // Real-time device screen detection (Mobile, Tablet, Laptop, Desktop, Touch, Orientation)
+  const { isMobile, dimensions } = useDeviceScreen();
 
   const [theme, setTheme] = useState<Theme>(() => {
     return (localStorage.getItem('canvrlab_theme') as Theme) || 'light';
@@ -922,11 +922,15 @@ export default function App() {
   };
 
   return (
-    <div className={`min-h-screen flex flex-col font-sans transition-colors ${
-      isDark 
-        ? 'bg-[#080706] text-[#f7f2eb] selection:bg-[#724524] selection:text-white' 
-        : 'bg-[#fdfbf7] text-[#1c1611] selection:bg-[#a86224] selection:text-white'
-    }`}>
+    <div
+      className={`${
+        activeProject ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+      } flex flex-col font-sans transition-colors ${
+        isDark
+          ? 'bg-[#080706] text-[#f7f2eb] selection:bg-[#724524] selection:text-white'
+          : 'bg-[#fdfbf7] text-[#1c1611] selection:bg-[#a86224] selection:text-white'
+      }`}
+    >
       
       {/* Live Studio Updates & System Notifications (Minimised, Slide-Out Right, Below Header & Footer Icons) */}
       {toast && (
@@ -1061,12 +1065,14 @@ export default function App() {
 
       {/* Client Guest Mode Header Banner: Gray-Brown Hue with Transparent Blur */}
       {currentRole === 'client' && (
-        <div className={`border-b px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs transition-colors ${
-          isDark
-            ? 'bg-[#18130e] border-stone-800 text-[#f5efe8]'
-            : 'bg-stone-100 border-stone-200 text-stone-800'
-        }`}>
-          <div className="flex items-center gap-2">
+        <div
+          className={`border-b px-3 sm:px-4 py-2 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 shadow-2xs transition-colors shrink-0 ${
+            isDark
+              ? 'bg-[#18130e] border-stone-800 text-[#f5efe8]'
+              : 'bg-stone-100 border-stone-200 text-stone-800'
+          }`}
+        >
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-heading text-[11px] font-bold border border-emerald-500/30">
               Client Portal
             </span>
@@ -1074,18 +1080,16 @@ export default function App() {
               Client Guest Review Portal &bull; Nigeria
             </span>
             <span className="opacity-40 hidden sm:inline">&bull;</span>
-            <span className="hidden sm:inline">
+            <span className="hidden md:inline">
               Reviewer: <strong>{clientUser.name}</strong> ({clientUser.company})
             </span>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px]">
-            <span className="flex items-center gap-1.5">
-              <span>Click artwork to attach coordinate red pushpins</span>
-            </span>
+          <div className="flex items-center justify-between sm:justify-end gap-3 text-[11px]">
+            <span className="hidden sm:inline">Click artwork to attach coordinate red pushpins</span>
             <button
               onClick={() => handleRoleChange('designer')}
-              className="text-amber-600 dark:text-amber-400 hover:underline font-bold"
+              className="text-amber-600 dark:text-amber-400 hover:underline font-bold cursor-pointer"
             >
               Switch to Designer Studio
             </button>
@@ -1094,7 +1098,7 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col">
+      <main className="flex-1 flex flex-col min-h-0">
         {loading ? (
           <div className="flex-1 min-h-[50vh] flex items-center justify-center p-8 select-none">
             <span className="font-montserrat text-lg sm:text-xl font-medium tracking-widest text-[#f97316] uppercase">
@@ -1247,9 +1251,12 @@ export default function App() {
             />
           ) : (
             /* Client Guest Hub View: 60-30-10 Rule with Real-Time Updates */
-            <div className={`max-w-5xl mx-auto px-4 py-12 w-full space-y-6 ${
-              isDark ? 'text-[#f7f2eb]' : 'text-[#1c1611]'
-            }`}>
+            <div
+              style={{ maxWidth: dimensions.pageMaxWidth }}
+              className={`mx-auto px-4 py-8 sm:py-12 w-full space-y-6 ${
+                isDark ? 'text-[#f7f2eb]' : 'text-[#1c1611]'
+              }`}
+            >
               {/* Minimal Real-time Studio Sync Status */}
               <div className="flex justify-center">
                 <div className={`px-3.5 py-1.5 rounded-full border inline-flex items-center gap-2 text-[11px] font-mono shadow-2xs ${

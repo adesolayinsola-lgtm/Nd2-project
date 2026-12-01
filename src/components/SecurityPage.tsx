@@ -66,7 +66,7 @@ export const SecurityPage: React.FC<SecurityPageProps> = ({
   ];
 
   return (
-    <div className={`min-h-[calc(100vh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
+    <div className={`min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
       isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
     }`}>
       <div className="max-w-7xl mx-auto space-y-12 sm:space-y-16">

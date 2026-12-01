@@ -29,7 +29,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const isDark = theme === 'dark';
 
   return (
-    <div className={`relative min-h-[calc(100vh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
+    <div className={`relative min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
       isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
     }`}>
 

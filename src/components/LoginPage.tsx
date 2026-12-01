@@ -213,7 +213,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   return (
-    <div className={`min-h-[calc(100vh-4rem)] flex flex-col justify-center items-center px-4 py-8 sm:py-12 transition-colors ${
+    <div className={`min-h-[calc(100dvh-4rem)] flex flex-col justify-center items-center px-4 py-8 sm:py-12 transition-colors ${
       isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
     }`}>
       {/* Return to Canvas / Demo Button */}
