@@ -34,19 +34,20 @@ export const PinCommentThread: React.FC<PinCommentThreadProps> = ({
   const targetAnnotation = pin || annotation;
   const [replyText, setReplyText] = useState('');
   const [isEditingNote, setIsEditingNote] = useState(defaultEditMode);
-  const [editedMessage, setEditedMessage] = useState(targetAnnotation?.comments[0]?.message || '');
+  const commentsList = targetAnnotation?.comments || [];
+  const [editedMessage, setEditedMessage] = useState(commentsList[0]?.message || '');
   const [editedCategory, setEditedCategory] = useState<PinCategory>(targetAnnotation?.category || 'visual');
   const [editedPriority, setEditedPriority] = useState<PinPriority>(targetAnnotation?.priority || 'medium');
 
   useEffect(() => {
     if (targetAnnotation) {
-      setEditedMessage(targetAnnotation.comments[0]?.message || '');
+      setEditedMessage(targetAnnotation.comments?.[0]?.message || '');
       setEditedCategory(targetAnnotation.category || 'visual');
       setEditedPriority(targetAnnotation.priority || 'medium');
     }
   }, [
     targetAnnotation?.id, 
-    targetAnnotation?.comments[0]?.message, 
+    targetAnnotation?.comments?.[0]?.message, 
     targetAnnotation?.category, 
     targetAnnotation?.priority,
   ]);
@@ -55,8 +56,8 @@ export const PinCommentThread: React.FC<PinCommentThreadProps> = ({
 
   const isDark = theme === 'dark';
   const status = targetAnnotation.resolution_status;
-  const initialComment = targetAnnotation.comments[0];
-  const replies = targetAnnotation.comments.slice(1);
+  const initialComment = commentsList[0];
+  const replies = commentsList.slice(1);
 
   const handleStatusChange = (newStatus: ResolutionStatus) => {
     if (onUpdateStatus) onUpdateStatus(newStatus);

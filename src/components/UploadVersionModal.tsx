@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, UploadCloud } from 'lucide-react';
 import { Project, User } from '../server/types';
 import { Theme } from '../types/theme';
+import { prepareImageDataUrl } from '../utils/imageUpload';
 
 interface UploadVersionModalProps {
   isOpen: boolean;
@@ -23,25 +24,22 @@ export const UploadVersionModal: React.FC<UploadVersionModalProps> = ({
   const [fileName, setFileName] = useState('');
   const [changelog, setChangelog] = useState('');
   const [isDragging, setIsDragging] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   if (!isOpen) return null;
   const isDark = theme === 'dark';
 
-  const nextVerNumber = project.assets.length + 1;
+  const nextVerNumber = (project.assets || []).length + 1;
 
-  const handleFileUpload = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload an image or SVG file');
-      return;
+  const handleFileUpload = async (file: File) => {
+    setUploadError(null);
+    try {
+      const prepared = await prepareImageDataUrl(file);
+      setImageUrl(prepared);
+      setFileName(file.name);
+    } catch (err: any) {
+      setUploadError(err?.message || 'Please upload a valid image or SVG file.');
     }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      if (e.target?.result) {
-        setImageUrl(e.target.result as string);
-        setFileName(file.name);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -139,6 +137,9 @@ export const UploadVersionModal: React.FC<UploadVersionModalProps> = ({
                 </p>
               </label>
             </div>
+            {uploadError && (
+              <p className="mt-1.5 text-xs font-medium text-rose-500">{uploadError}</p>
+            )}
           </div>
 
           {/* Changelog Notes */}
@@ -162,7 +163,7 @@ export const UploadVersionModal: React.FC<UploadVersionModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                setImageUrl(project.assets[0]?.preview_url || '');
+                setImageUrl((project.assets || [])[0]?.preview_url || '');
                 setFileName(`Lumina_Brand_Master_Spec_v${nextVerNumber}.0_calibrated.svg`);
                 setChangelog(`Revision v${nextVerNumber}.0 calibrated +4px kerning spacing addressing pin #1 feedback.`);
               }}

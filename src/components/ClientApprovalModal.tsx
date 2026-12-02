@@ -54,8 +54,8 @@ export const ClientApprovalModal: React.FC<ClientApprovalModalProps> = ({
   if (!isOpen) return null;
   const isDark = theme === 'dark';
 
-  const activeAsset: Asset = project.assets.find((a) => a.is_active) || project.assets[0];
-  const openPins = activeAsset ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
+  const activeAsset: Asset | undefined = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
+  const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
 
   const effectiveEscrowAmount = parseFloat(customEscrowFee) || project.escrow_amount || 0;
 

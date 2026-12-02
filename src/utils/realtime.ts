@@ -1,4 +1,6 @@
 import { Project, Annotation, User } from '../server/types';
+import { getStoredSessionToken } from './cookie';
+import { getActiveGuestToken } from '../api/client';
 
 export interface OnlineUser {
   id: string;
@@ -10,7 +12,7 @@ export interface OnlineUser {
   connectedAt: string;
 }
 
-export type RealtimeEventType = 
+export type RealtimeEventType =
   | 'presence:update'
   | 'user:online'
   | 'user:offline'
@@ -26,6 +28,7 @@ export interface RealtimeEvent {
   onlineUsers?: OnlineUser[];
   user?: Partial<OnlineUser>;
   projectId?: string;
+  ownerId?: string;
   project?: Project;
   annotation?: Annotation;
   stage?: string;
@@ -84,12 +87,11 @@ class RealtimeClient {
       this.ws.onmessage = (event) => {
         try {
           const parsed: RealtimeEvent = JSON.parse(event.data);
-          
+
           if (parsed.type === 'presence:update' && parsed.onlineUsers) {
             this.onlineUsers = parsed.onlineUsers;
           }
 
-          // Notify all subscribers
           this.listeners.forEach((listener) => {
             try {
               listener(parsed);
@@ -130,34 +132,49 @@ class RealtimeClient {
 
   public setUser(user: User | null) {
     this.currentUser = user;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN && user) {
+    if (!user) {
+      this.onlineUsers = [];
+      this.currentProjectId = null;
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'presence:leave' }));
+      }
+      return;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.sendPresence();
     }
   }
 
   public setProject(projectId: string | null) {
     this.currentProjectId = projectId;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        type: 'presence:project',
-        projectId,
-      }));
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.currentUser) {
+      this.ws.send(
+        JSON.stringify({
+          type: 'presence:project',
+          projectId,
+          sessionToken: getStoredSessionToken(),
+          guestToken: getActiveGuestToken(),
+        })
+      );
     }
   }
 
   private sendPresence() {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.currentUser) return;
-    this.ws.send(JSON.stringify({
-      type: 'presence:join',
-      user: {
-        id: this.currentUser.id,
-        name: this.currentUser.name,
-        role: this.currentUser.role,
-        email: this.currentUser.email,
-        avatar: this.currentUser.avatar_url,
-      },
-      projectId: this.currentProjectId,
-    }));
+    this.ws.send(
+      JSON.stringify({
+        type: 'presence:join',
+        sessionToken: getStoredSessionToken(),
+        guestToken: getActiveGuestToken(),
+        user: {
+          id: this.currentUser.id,
+          name: this.currentUser.name,
+          role: this.currentUser.role,
+          avatar: this.currentUser.avatar_url,
+        },
+        projectId: this.currentProjectId,
+      })
+    );
   }
 
   public subscribe(listener: RealtimeListener): () => void {

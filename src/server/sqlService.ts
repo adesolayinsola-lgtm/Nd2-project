@@ -1,8 +1,8 @@
 /**
  * @file src/server/sqlService.ts
  * @description Persistent database repository service for CanvrLab.
- * Manages projects, assets, coordinate pushpins, comments, user accounts,
- * escrow transactions, and audit logs with transactional safety.
+ * Engine-agnostic repository supporting both Supabase PostgreSQL (production/Vercel)
+ * and local SQLite (fallback), with per-user locked vault tables and transactional integrity.
  *
  * @author Otuyelu Adeyiyinsola Israel (Sholar) <@sholar>
  * Engineered with precision in Lagos, NG.
@@ -10,23 +10,23 @@
  */
 
 import crypto from 'crypto';
-import { getSqlDb, saveSqlDb } from './sql';
-import { 
-  Project, 
-  Asset, 
-  Annotation, 
-  Comment, 
-  EscrowTransaction, 
-  User, 
+import { getDbClient, DbClient } from './sql';
+import {
+  Project,
+  Asset,
+  Annotation,
+  Comment,
+  EscrowTransaction,
+  User,
   Role,
-  ApprovalStage, 
-  EscrowStatus, 
-  MarkupType, 
+  ApprovalStage,
+  EscrowStatus,
+  MarkupType,
   ResolutionStatus,
   MediaType,
   AssetSearchFilters,
   PinCategory,
-  PinPriority
+  PinPriority,
 } from './types';
 
 export interface BankAccount {
@@ -92,12 +92,18 @@ function generateTxHash(): string {
 const VAULT_LOCK_SECRET =
   process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
+const ensuredPgTables = new Set<string>();
+
 export function getUserVaultTableName(userId: string): string {
   const safe = String(userId || '').replace(/[^a-zA-Z0-9_]/g, '_');
   if (!safe || !/^[a-zA-Z0-9_]+$/.test(safe)) {
     throw new Error('Invalid user identifier for workspace data table.');
   }
-  return `user_vault_${safe}`;
+  if (safe.length <= 48) {
+    return `user_vault_${safe}`;
+  }
+  const digest = crypto.createHash('sha256').update(userId).digest('hex').slice(0, 12);
+  return `user_vault_${safe.slice(0, 35)}_${digest}`;
 }
 
 function generateVaultLockHash(userId: string, projectId: string): string {
@@ -107,12 +113,20 @@ function generateVaultLockHash(userId: string, projectId: string): string {
     .digest('hex');
 }
 
+function buildInClause(count: number): string {
+  return Array.from({ length: count }, () => '?').join(', ');
+}
+
 export const sqlService = {
   // --- PER-USER LOCKED WORKSPACE TABLES ---
   async ensureUserWorkspaceTable(userId: string): Promise<string> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = getUserVaultTableName(userId);
-    db.run(`
+    if (db.engine === 'postgres' && ensuredPgTables.has(tableName)) {
+      return tableName;
+    }
+
+    await db.executeDdl(`
       CREATE TABLE IF NOT EXISTS "${tableName}" (
         project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
         owner_user_id TEXT NOT NULL,
@@ -121,7 +135,10 @@ export const sqlService = {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       )
     `);
-    saveSqlDb();
+    if (db.engine === 'postgres') {
+      ensuredPgTables.add(tableName);
+    }
+    db.save();
     return tableName;
   },
 
@@ -130,106 +147,99 @@ export const sqlService = {
     projectId: string,
     accessRole: 'owner' | 'collaborator' = 'owner'
   ): Promise<void> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     const lockHash = generateVaultLockHash(userId, projectId);
-    db.run(
-      `INSERT OR REPLACE INTO "${tableName}" (project_id, owner_user_id, access_role, auth_lock_hash, created_at)
-       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    await db.execute(
+      `INSERT INTO "${tableName}" (project_id, owner_user_id, access_role, auth_lock_hash, created_at)
+       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT (project_id) DO UPDATE SET
+         owner_user_id = EXCLUDED.owner_user_id,
+         access_role = EXCLUDED.access_role,
+         auth_lock_hash = EXCLUDED.auth_lock_hash,
+         created_at = CURRENT_TIMESTAMP`,
       [projectId, userId, accessRole, lockHash]
     );
-    saveSqlDb();
+    db.save();
   },
 
   async backfillOwnerProjectsToVault(userId: string): Promise<void> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
-    const stmt = db.prepare('SELECT id FROM projects WHERE designer_id = ?');
-    stmt.bind([userId]);
-    const ownedIds: string[] = [];
-    while (stmt.step()) {
-      const row = stmt.getAsObject() as any;
-      if (row?.id) ownedIds.push(String(row.id));
-    }
-    stmt.free();
+    const rows = await db.query<{ id: string }>(
+      'SELECT id FROM projects WHERE designer_id = ?',
+      [userId]
+    );
 
-    for (const projId of ownedIds) {
-      const lockHash = generateVaultLockHash(userId, projId);
-      db.run(
-        `INSERT OR IGNORE INTO "${tableName}" (project_id, owner_user_id, access_role, auth_lock_hash, created_at)
-         VALUES (?, ?, 'owner', ?, CURRENT_TIMESTAMP)`,
-        [projId, userId, lockHash]
+    for (const row of rows) {
+      if (!row?.id) continue;
+      const lockHash = generateVaultLockHash(userId, String(row.id));
+      await db.execute(
+        `INSERT INTO "${tableName}" (project_id, owner_user_id, access_role, auth_lock_hash, created_at)
+         VALUES (?, ?, 'owner', ?, CURRENT_TIMESTAMP)
+         ON CONFLICT (project_id) DO NOTHING`,
+        [String(row.id), userId, lockHash]
       );
     }
-    if (ownedIds.length > 0) {
-      saveSqlDb();
+    if (rows.length > 0) {
+      db.save();
     }
   },
 
   async userOwnsProject(userId: string, projectId: string): Promise<boolean> {
     if (!userId || !projectId) return false;
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
 
-    const stmt = db.prepare(
+    const row = await db.queryOne<{ id: string }>(
       `SELECT p.id FROM projects p
        INNER JOIN "${tableName}" v ON v.project_id = p.id
        WHERE p.id = ? AND p.designer_id = ? AND v.owner_user_id = ?
-       LIMIT 1`
+       LIMIT 1`,
+      [projectId, userId, userId]
     );
-    stmt.bind([projectId, userId, userId]);
-    const owns = stmt.step();
-    stmt.free();
-    return owns;
+    return Boolean(row?.id);
   },
+
   // --- USERS & AUTH ---
   async getUserByEmail(email: string): Promise<User | null> {
-    const db = await getSqlDb();
-    const stmt = db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1');
-    stmt.bind([email.trim()]);
-    if (stmt.step()) {
-      const row = stmt.getAsObject() as any;
-      stmt.free();
-      return {
-        id: row.id,
-        name: row.name,
-        email: row.email,
-        password_hash: row.password_hash,
-        role: row.role as Role,
-        company: row.company || undefined,
-        avatar_url: row.avatar_url || undefined,
-        auth_provider: row.auth_provider || 'email',
-        created_at: row.created_at,
-        last_login_at: row.last_login_at
-      };
-    }
-    stmt.free();
-    return null;
+    const db = await getDbClient();
+    const row = await db.queryOne<any>(
+      'SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1',
+      [email.trim()]
+    );
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      password_hash: row.password_hash || undefined,
+      role: row.role as Role,
+      company: row.company || undefined,
+      avatar_url: row.avatar_url || undefined,
+      auth_provider: row.auth_provider || 'email',
+      created_at: row.created_at,
+      last_login_at: row.last_login_at,
+    };
   },
 
   async getUserById(id: string): Promise<User | null> {
-    const db = await getSqlDb();
-    const stmt = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
-    stmt.bind([id]);
-    if (stmt.step()) {
-      const row = stmt.getAsObject() as any;
-      stmt.free();
-      return {
-        id: row.id,
-        name: row.name,
-        email: row.email,
-        password_hash: row.password_hash,
-        role: row.role as Role,
-        company: row.company || undefined,
-        avatar_url: row.avatar_url || undefined,
-        auth_provider: row.auth_provider || 'email',
-        created_at: row.created_at,
-        last_login_at: row.last_login_at
-      };
-    }
-    stmt.free();
-    return null;
+    const db = await getDbClient();
+    const row = await db.queryOne<any>('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      password_hash: row.password_hash || undefined,
+      role: row.role as Role,
+      company: row.company || undefined,
+      avatar_url: row.avatar_url || undefined,
+      auth_provider: row.auth_provider || 'email',
+      created_at: row.created_at,
+      last_login_at: row.last_login_at,
+    };
   },
 
   async createUser(data: {
@@ -242,42 +252,45 @@ export const sqlService = {
     avatar_url?: string;
     auth_provider?: string;
   }): Promise<User> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const now = new Date().toISOString();
-    db.run(
+    const cleanEmail = data.email.toLowerCase().trim();
+
+    await db.execute(
       `INSERT INTO users (id, name, email, password_hash, role, company, avatar_url, auth_provider, created_at, last_login_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.id,
         data.name,
-        data.email.toLowerCase().trim(),
+        cleanEmail,
         data.password_hash || null,
         data.role,
         data.company || null,
         data.avatar_url || null,
         data.auth_provider || 'email',
         now,
-        now
+        now,
       ]
     );
     await this.ensureUserWorkspaceTable(data.id);
-    saveSqlDb();
+    db.save();
+
     return {
       id: data.id,
       name: data.name,
-      email: data.email.toLowerCase().trim(),
+      email: cleanEmail,
       password_hash: data.password_hash,
       role: data.role,
       company: data.company,
       avatar_url: data.avatar_url,
-      auth_provider: data.auth_provider as any || 'email',
+      auth_provider: (data.auth_provider as any) || 'email',
       created_at: now,
-      last_login_at: now
+      last_login_at: now,
     };
   },
 
   async updateUser(id: string, updates: Partial<User>): Promise<User | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const user = await this.getUserById(id);
     if (!user) return null;
 
@@ -288,80 +301,74 @@ export const sqlService = {
     const password_hash = updates.password_hash !== undefined ? updates.password_hash : user.password_hash;
     const last_login_at = updates.last_login_at !== undefined ? updates.last_login_at : user.last_login_at;
 
-    db.run(
+    await db.execute(
       `UPDATE users SET name = ?, role = ?, company = ?, avatar_url = ?, password_hash = ?, last_login_at = ? WHERE id = ?`,
       [name, role, company || null, avatar_url || null, password_hash || null, last_login_at || null, id]
     );
-    saveSqlDb();
+    db.save();
     return await this.getUserById(id);
   },
 
   async getAllUsers(): Promise<User[]> {
-    const db = await getSqlDb();
-    const res = db.exec('SELECT * FROM users ORDER BY created_at DESC');
-    if (!res || res.length === 0) return [];
-    const columns = res[0].columns;
-    return res[0].values.map((val: any[]) => {
-      const obj: any = {};
-      columns.forEach((col, idx) => { obj[col] = val[idx]; });
-      return {
-        id: obj.id,
-        name: obj.name,
-        email: obj.email,
-        role: obj.role as Role,
-        company: obj.company || undefined,
-        avatar_url: obj.avatar_url || undefined,
-        auth_provider: obj.auth_provider || 'email',
-        created_at: obj.created_at,
-        last_login_at: obj.last_login_at
-      };
-    });
+    const db = await getDbClient();
+    const rows = await db.query<any>('SELECT * FROM users ORDER BY created_at DESC');
+    return rows.map((obj) => ({
+      id: obj.id,
+      name: obj.name,
+      email: obj.email,
+      role: obj.role as Role,
+      company: obj.company || undefined,
+      avatar_url: obj.avatar_url || undefined,
+      auth_provider: obj.auth_provider || 'email',
+      created_at: obj.created_at,
+      last_login_at: obj.last_login_at,
+    }));
   },
 
   // --- SESSIONS ---
   async createSession(userId: string, token: string, ip?: string, userAgent?: string, ttlDays = 30): Promise<string> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date();
     const expires = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
 
-    db.run(
+    await db.execute(
       `INSERT INTO sessions (id, user_id, token, ip_address, user_agent, created_at, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [id, userId, token, ip || null, userAgent || null, now.toISOString(), expires.toISOString()]
     );
-    saveSqlDb();
+    db.save();
     return token;
   },
 
   async getSession(token: string): Promise<{ userId: string; expiresAt: string } | null> {
-    const db = await getSqlDb();
-    const stmt = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token = ? LIMIT 1');
-    stmt.bind([token]);
-    if (stmt.step()) {
-      const row = stmt.getAsObject() as any;
-      stmt.free();
-      // Check expiration
-      if (new Date(row.expires_at) < new Date()) {
-        this.destroySession(token);
-        return null;
-      }
-      return { userId: row.user_id, expiresAt: row.expires_at };
+    const db = await getDbClient();
+    const row = await db.queryOne<any>(
+      'SELECT user_id, expires_at FROM sessions WHERE token = ? LIMIT 1',
+      [token]
+    );
+    if (!row) return null;
+
+    if (new Date(row.expires_at) < new Date()) {
+      await this.destroySession(token);
+      return null;
     }
-    stmt.free();
-    return null;
+    return {
+      userId: row.user_id,
+      expiresAt: typeof row.expires_at === 'string' ? row.expires_at : new Date(row.expires_at).toISOString(),
+    };
   },
 
   async destroySession(token: string): Promise<void> {
-    const db = await getSqlDb();
-    db.run('DELETE FROM sessions WHERE token = ?', [token]);
-    saveSqlDb();
+    const db = await getDbClient();
+    await db.execute('DELETE FROM sessions WHERE token = ?', [token]);
+    db.save();
   },
 
   async destroyAllUserSessions(userId: string): Promise<void> {
-    const db = await getSqlDb();
-    db.run('DELETE FROM sessions WHERE user_id = ?', [userId]);
-    saveSqlDb();
+    const db = await getDbClient();
+    await db.execute('DELETE FROM sessions WHERE user_id = ?', [userId]);
+    db.save();
   },
 
   // --- AUDIT LOGS ---
@@ -374,11 +381,11 @@ export const sqlService = {
     ipAddress?: string;
     userAgent?: string;
   }): Promise<AuditLog> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const id = `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
 
-    db.run(
+    await db.execute(
       `INSERT INTO audit_logs (id, user_id, actor_name, role, event_type, description, ip_address, user_agent, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -390,10 +397,10 @@ export const sqlService = {
         params.description,
         params.ipAddress || '127.0.0.1',
         params.userAgent || null,
-        now
+        now,
       ]
     );
-    saveSqlDb();
+    db.save();
     return {
       id,
       user_id: params.userId,
@@ -403,69 +410,64 @@ export const sqlService = {
       description: params.description,
       ip_address: params.ipAddress,
       user_agent: params.userAgent,
-      created_at: now
+      created_at: now,
     };
   },
 
   async getAuditLogs(limit = 50): Promise<AuditLog[]> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const safeLimit = Math.max(1, Math.min(Number(limit) || 50, 500));
-    const stmt = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?');
-    stmt.bind([safeLimit]);
-    const logs: AuditLog[] = [];
-    while (stmt.step()) {
-      logs.push(stmt.getAsObject() as unknown as AuditLog);
-    }
-    stmt.free();
-    return logs;
+    return await db.query<AuditLog>(
+      'SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?',
+      [safeLimit]
+    );
   },
 
   async getAuditLogsForUser(userId: string, limit = 50): Promise<AuditLog[]> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const safeLimit = Math.max(1, Math.min(Number(limit) || 50, 500));
-    const stmt = db.prepare('SELECT * FROM audit_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?');
-    stmt.bind([userId, safeLimit]);
-    const logs: AuditLog[] = [];
-    while (stmt.step()) {
-      logs.push(stmt.getAsObject() as unknown as AuditLog);
-    }
-    stmt.free();
-    return logs;
+    return await db.query<AuditLog>(
+      'SELECT * FROM audit_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?',
+      [userId, safeLimit]
+    );
   },
 
   // --- ANALYTICS ---
   async trackAnalytics(eventName: string, userId?: string, projectId?: string, metadata?: any, ip?: string): Promise<void> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const id = `evt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
-    db.run(
+    await db.execute(
       `INSERT INTO analytics_events (id, event_name, user_id, project_id, metadata_json, ip_address, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [id, eventName, userId || null, projectId || null, metadata ? JSON.stringify(metadata) : null, ip || null, now]
     );
-    saveSqlDb();
+    db.save();
   },
 
   async getLiveMetrics() {
-    const db = await getSqlDb();
-    
-    // Aggregates computed directly via SQL
-    const userCount = db.exec('SELECT COUNT(*) as c FROM users')[0]?.values[0][0] as number || 0;
-    const projectCount = db.exec('SELECT COUNT(*) as c FROM projects')[0]?.values[0][0] as number || 0;
-    const completedProjects = db.exec("SELECT COUNT(*) as c FROM projects WHERE approval_stage = 'approved'")[0]?.values[0][0] as number || 0;
-    const inReviewProjects = db.exec("SELECT COUNT(*) as c FROM projects WHERE approval_stage = 'awaiting_client_review'")[0]?.values[0][0] as number || 0;
-    const changesRequested = db.exec("SELECT COUNT(*) as c FROM projects WHERE approval_stage = 'changes_requested'")[0]?.values[0][0] as number || 0;
-    
-    const revenueSettled = db.exec("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE status = 'released'")[0]?.values[0][0] as number || 0;
-    const escrowCustody = db.exec("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE status IN ('funded', 'escrow_locked')")[0]?.values[0][0] as number || 0;
-    
-    const pinStats = db.exec("SELECT COUNT(*) as total, COALESCE(SUM(CASE WHEN is_resolved = 1 THEN 1 ELSE 0 END), 0) as resolved FROM annotations")[0]?.values[0] || [0, 0];
-    const totalPins = (pinStats[0] as number) || 0;
-    const resolvedPins = (pinStats[1] as number) || 0;
+    const db = await getDbClient();
+    const scalar = async (sql: string, params: any[] = []): Promise<number> => {
+      const row = await db.queryOne<{ v: any }>(sql, params);
+      return Number(row?.v || 0);
+    };
+
+    const userCount = await scalar('SELECT COUNT(*) as v FROM users');
+    const projectCount = await scalar('SELECT COUNT(*) as v FROM projects');
+    const completedProjects = await scalar("SELECT COUNT(*) as v FROM projects WHERE approval_stage = 'approved'");
+    const inReviewProjects = await scalar("SELECT COUNT(*) as v FROM projects WHERE approval_stage = 'awaiting_client_review'");
+    const changesRequested = await scalar("SELECT COUNT(*) as v FROM projects WHERE approval_stage = 'changes_requested'");
+    const revenueSettled = await scalar("SELECT COALESCE(SUM(amount), 0) as v FROM transactions WHERE status = 'released'");
+    const escrowCustody = await scalar("SELECT COALESCE(SUM(amount), 0) as v FROM transactions WHERE status IN ('funded', 'escrow_locked')");
+
+    const pinRow = await db.queryOne<{ total: any; resolved: any }>(
+      'SELECT COUNT(*) as total, COALESCE(SUM(CASE WHEN is_resolved THEN 1 ELSE 0 END), 0) as resolved FROM annotations'
+    );
+    const totalPins = Number(pinRow?.total || 0);
+    const resolvedPins = Number(pinRow?.resolved || 0);
     const openPins = totalPins - resolvedPins;
     const resolutionRate = totalPins > 0 ? Math.round((resolvedPins / totalPins) * 100) : 100;
-
-    const eventCount = db.exec('SELECT COUNT(*) as c FROM analytics_events')[0]?.values[0][0] as number || 0;
+    const eventCount = await scalar('SELECT COUNT(*) as v FROM analytics_events');
 
     return {
       totalUsers: userCount,
@@ -479,64 +481,57 @@ export const sqlService = {
       resolvedPins,
       openPins,
       resolutionRate,
-      analyticsEventCount: eventCount
+      analyticsEventCount: eventCount,
     };
   },
 
   async getLiveMetricsForUser(userId: string) {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
 
-    const countScalar = (sql: string, params: any[]): number => {
-      const stmt = db.prepare(sql);
-      stmt.bind(params);
-      let val = 0;
-      if (stmt.step()) {
-        const row = stmt.getAsObject() as any;
-        val = Number(row.v || 0);
-      }
-      stmt.free();
-      return val;
+    const countScalar = async (sql: string, params: any[]): Promise<number> => {
+      const row = await db.queryOne<{ v: any }>(sql, params);
+      return Number(row?.v || 0);
     };
 
-    const projectCount = countScalar(
+    const projectCount = await countScalar(
       `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ?`,
       [userId, userId]
     );
-    const completedProjects = countScalar(
+    const completedProjects = await countScalar(
       `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'approved'`,
       [userId, userId]
     );
-    const inReviewProjects = countScalar(
+    const inReviewProjects = await countScalar(
       `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'awaiting_client_review'`,
       [userId, userId]
     );
-    const changesRequested = countScalar(
+    const changesRequested = await countScalar(
       `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'changes_requested'`,
       [userId, userId]
     );
 
-    const revenueSettled = countScalar(
+    const revenueSettled = await countScalar(
       `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id WHERE vlt.owner_user_id = ? AND t.status = 'released'`,
       [userId]
     );
-    const escrowCustody = countScalar(
+    const escrowCustody = await countScalar(
       `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id WHERE vlt.owner_user_id = ? AND t.status IN ('funded', 'escrow_locked')`,
       [userId]
     );
 
-    const totalPins = countScalar(
+    const totalPins = await countScalar(
       `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ?`,
       [userId]
     );
-    const resolvedPins = countScalar(
-      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ? AND an.is_resolved = 1`,
-      [userId]
+    const resolvedPins = await countScalar(
+      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ? AND an.is_resolved = ?`,
+      [userId, true]
     );
     const openPins = totalPins - resolvedPins;
     const resolutionRate = totalPins > 0 ? Math.round((resolvedPins / totalPins) * 100) : 100;
-    const eventCount = countScalar(
+    const eventCount = await countScalar(
       `SELECT COUNT(*) as v FROM analytics_events WHERE user_id = ?`,
       [userId]
     );
@@ -553,24 +548,22 @@ export const sqlService = {
       resolvedPins,
       openPins,
       resolutionRate,
-      analyticsEventCount: eventCount
+      analyticsEventCount: eventCount,
     };
   },
 
   // --- BANK ACCOUNTS & PAYOUT RECIPIENTS ---
   async getBankAccounts(userId: string): Promise<BankAccount[]> {
-    const db = await getSqlDb();
-    const stmt = db.prepare('SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY is_primary DESC, created_at DESC');
-    stmt.bind([userId]);
-    const accounts: BankAccount[] = [];
-    while (stmt.step()) {
-      const o: any = stmt.getAsObject();
-      o.is_verified = Boolean(o.is_verified);
-      o.is_primary = Boolean(o.is_primary);
-      accounts.push(o as BankAccount);
-    }
-    stmt.free();
-    return accounts;
+    const db = await getDbClient();
+    const rows = await db.query<any>(
+      'SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY is_primary DESC, created_at DESC',
+      [userId]
+    );
+    return rows.map((o) => ({
+      ...o,
+      is_verified: Boolean(o.is_verified),
+      is_primary: Boolean(o.is_primary),
+    }));
   },
 
   async saveBankAccount(data: {
@@ -582,16 +575,15 @@ export const sqlService = {
     recipientCode?: string;
     isVerified?: boolean;
   }): Promise<BankAccount> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const id = `bank_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
 
-    // Set other accounts to non-primary if this is the first or new primary
-    db.run(`UPDATE bank_accounts SET is_primary = 0 WHERE user_id = ?`, [data.userId]);
+    await db.execute(`UPDATE bank_accounts SET is_primary = ? WHERE user_id = ?`, [false, data.userId]);
 
-    db.run(
+    await db.execute(
       `INSERT INTO bank_accounts (id, user_id, account_number, bank_code, bank_name, account_name, recipient_code, is_verified, is_primary, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         data.userId,
@@ -600,12 +592,13 @@ export const sqlService = {
         data.bankName,
         data.accountName,
         data.recipientCode || `RCP_${Date.now().toString(36).toUpperCase()}`,
-        data.isVerified ? 1 : 0,
+        Boolean(data.isVerified),
+        true,
         now,
-        now
+        now,
       ]
     );
-    saveSqlDb();
+    db.save();
 
     return {
       id,
@@ -618,57 +611,40 @@ export const sqlService = {
       is_verified: !!data.isVerified,
       is_primary: true,
       created_at: now,
-      updated_at: now
+      updated_at: now,
     };
   },
 
   // --- TRANSACTIONS & ESCROW ---
   async getTransactions(projectId?: string): Promise<SqlTransaction[]> {
-    const db = await getSqlDb();
-    let stmt;
-    if (projectId) {
-      stmt = db.prepare('SELECT * FROM transactions WHERE project_id = ? ORDER BY created_at DESC');
-      stmt.bind([projectId]);
-    } else {
-      stmt = db.prepare('SELECT * FROM transactions ORDER BY created_at DESC');
-    }
-    const list: SqlTransaction[] = [];
-    while (stmt.step()) {
-      list.push(stmt.getAsObject() as unknown as SqlTransaction);
-    }
-    stmt.free();
-    return list;
+    const db = await getDbClient();
+    const rows = projectId
+      ? await db.query<any>('SELECT * FROM transactions WHERE project_id = ? ORDER BY created_at DESC', [projectId])
+      : await db.query<any>('SELECT * FROM transactions ORDER BY created_at DESC');
+    return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
   },
 
   async getTransactionsForUser(userId: string, projectId?: string): Promise<SqlTransaction[]> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
 
-    let stmt;
-    if (projectId) {
-      stmt = db.prepare(
-        `SELECT t.* FROM transactions t
-         INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
-         WHERE vlt.owner_user_id = ? AND t.project_id = ?
-         ORDER BY t.created_at DESC`
-      );
-      stmt.bind([userId, projectId]);
-    } else {
-      stmt = db.prepare(
-        `SELECT t.* FROM transactions t
-         INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
-         WHERE vlt.owner_user_id = ?
-         ORDER BY t.created_at DESC`
-      );
-      stmt.bind([userId]);
-    }
-    const list: SqlTransaction[] = [];
-    while (stmt.step()) {
-      list.push(stmt.getAsObject() as unknown as SqlTransaction);
-    }
-    stmt.free();
-    return list;
+    const rows = projectId
+      ? await db.query<any>(
+          `SELECT t.* FROM transactions t
+           INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
+           WHERE vlt.owner_user_id = ? AND t.project_id = ?
+           ORDER BY t.created_at DESC`,
+          [userId, projectId]
+        )
+      : await db.query<any>(
+          `SELECT t.* FROM transactions t
+           INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
+           WHERE vlt.owner_user_id = ?
+           ORDER BY t.created_at DESC`,
+          [userId]
+        );
+    return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
   },
 
   async createTransaction(data: {
@@ -685,14 +661,14 @@ export const sqlService = {
     clientName?: string;
     signature?: string;
   }): Promise<SqlTransaction> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const id = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const txHash = generateTxHash();
     const now = new Date().toISOString();
     const lockedAt = data.status === 'funded' || data.status === 'escrow_locked' ? now : null;
     const releasedAt = data.status === 'released' ? now : null;
 
-    db.run(
+    await db.execute(
       `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, gateway_reference, transfer_reference, tx_hash, signature, source_account, destination_account, notes, client_name, created_at, locked_at, released_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -712,10 +688,10 @@ export const sqlService = {
         data.clientName || null,
         now,
         lockedAt,
-        releasedAt
+        releasedAt,
       ]
     );
-    saveSqlDb();
+    db.save();
 
     return {
       id,
@@ -734,25 +710,25 @@ export const sqlService = {
       client_name: data.clientName,
       created_at: now,
       locked_at: lockedAt || undefined,
-      released_at: releasedAt || undefined
+      released_at: releasedAt || undefined,
     };
   },
 
   async updateTransactionStatus(gatewayReference: string, status: string, notes?: string): Promise<boolean> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const now = new Date().toISOString();
     const releasedAt = status === 'released' ? now : null;
-    db.run(
+    await db.execute(
       `UPDATE transactions SET status = ?, notes = COALESCE(?, notes), released_at = COALESCE(?, released_at) WHERE gateway_reference = ? OR transfer_reference = ?`,
       [status, notes || null, releasedAt, gatewayReference, gatewayReference]
     );
-    saveSqlDb();
+    db.save();
     return true;
   },
 
   // --- PROJECTS HYDRATION & PERSISTENCE ---
   async getFullProjects(token?: string, filters?: AssetSearchFilters): Promise<Project[]> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     let query = 'SELECT * FROM projects WHERE 1=1';
     const params: any[] = [];
 
@@ -766,13 +742,12 @@ export const sqlService = {
     }
     query += ' ORDER BY created_at DESC';
 
-    const pStmt = db.prepare(query);
-    pStmt.bind(params);
-    return this.hydrateProjectsFromStatement(db, pStmt, filters);
+    const pRows = await db.query<any>(query, params);
+    return await this.hydrateProjectsFromRows(db, pRows, filters);
   },
 
   async getUserProjects(userId: string, filters?: AssetSearchFilters): Promise<Project[]> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
 
@@ -789,160 +764,167 @@ export const sqlService = {
     }
     query += ' ORDER BY p.created_at DESC';
 
-    const pStmt = db.prepare(query);
-    pStmt.bind(params);
-    return this.hydrateProjectsFromStatement(db, pStmt, filters);
+    const pRows = await db.query<any>(query, params);
+    return await this.hydrateProjectsFromRows(db, pRows, filters);
   },
 
-  hydrateProjectsFromStatement(db: any, pStmt: any, filters?: AssetSearchFilters): Project[] {
-    const projects: Project[] = [];
+  async hydrateProjectsFromRows(db: DbClient, pRows: any[], filters?: AssetSearchFilters): Promise<Project[]> {
+    if (!pRows || pRows.length === 0) return [];
 
-    while (pStmt.step()) {
-      const pRow = pStmt.getAsObject() as any;
-      const projId = pRow.id;
+    const projIds = pRows.map((p) => String(p.id));
+    const projPlaceholders = buildInClause(projIds.length);
 
-      // Fetch assets
-      const aStmt = db.prepare('SELECT * FROM assets WHERE project_id = ? ORDER BY version_number ASC');
-      aStmt.bind([projId]);
-      const assets: Asset[] = [];
+    const [assetRows, txRows] = await Promise.all([
+      db.query<any>(
+        `SELECT * FROM assets WHERE project_id IN (${projPlaceholders}) ORDER BY version_number ASC`,
+        projIds
+      ),
+      db.query<any>(
+        `SELECT * FROM transactions WHERE project_id IN (${projPlaceholders}) ORDER BY created_at ASC`,
+        projIds
+      ),
+    ]);
 
-      while (aStmt.step()) {
-        const aRow = aStmt.getAsObject() as any;
-        const assetId = aRow.id;
+    const assetIds = assetRows.map((a) => String(a.id));
+    const annRows =
+      assetIds.length > 0
+        ? await db.query<any>(
+            `SELECT * FROM annotations WHERE asset_id IN (${buildInClause(assetIds.length)}) ORDER BY pin_number ASC`,
+            assetIds
+          )
+        : [];
 
-        // Fetch annotations
-        const annStmt = db.prepare('SELECT * FROM annotations WHERE asset_id = ? ORDER BY pin_number ASC');
-        annStmt.bind([assetId]);
-        const annotations: Annotation[] = [];
+    const annIds = annRows.map((ann) => String(ann.id));
+    const commentRows =
+      annIds.length > 0
+        ? await db.query<any>(
+            `SELECT * FROM comments WHERE annotation_id IN (${buildInClause(annIds.length)}) ORDER BY created_at ASC`,
+            annIds
+          )
+        : [];
 
-        while (annStmt.step()) {
-          const annRow = annStmt.getAsObject() as any;
-          const annId = annRow.id;
+    const commentsByAnn = new Map<string, Comment[]>();
+    for (const cRow of commentRows) {
+      const list = commentsByAnn.get(cRow.annotation_id) || [];
+      list.push({
+        id: cRow.id,
+        annotation_id: cRow.annotation_id,
+        author_name: cRow.author_name,
+        author_email: cRow.author_email || undefined,
+        is_client: Boolean(cRow.is_client),
+        message: cRow.message,
+        created_at: cRow.created_at,
+      });
+      commentsByAnn.set(cRow.annotation_id, list);
+    }
 
-          // Fetch comments
-          const cStmt = db.prepare('SELECT * FROM comments WHERE annotation_id = ? ORDER BY created_at ASC');
-          cStmt.bind([annId]);
-          const comments: Comment[] = [];
-          while (cStmt.step()) {
-            const cRow = cStmt.getAsObject() as any;
-            comments.push({
-              id: cRow.id,
-              annotation_id: cRow.annotation_id,
-              author_name: cRow.author_name,
-              author_email: cRow.author_email || undefined,
-              is_client: Boolean(cRow.is_client),
-              message: cRow.message,
-              created_at: cRow.created_at
-            });
-          }
-          cStmt.free();
+    const annotationsByAsset = new Map<string, Annotation[]>();
+    for (const annRow of annRows) {
+      const list = annotationsByAsset.get(annRow.asset_id) || [];
+      list.push({
+        id: annRow.id,
+        asset_id: annRow.asset_id,
+        pin_number: Number(annRow.pin_number),
+        markup_type: annRow.markup_type as MarkupType,
+        coord_x: Number(annRow.coord_x),
+        coord_y: Number(annRow.coord_y),
+        box_width: annRow.box_width !== null && annRow.box_width !== undefined ? Number(annRow.box_width) : undefined,
+        box_height: annRow.box_height !== null && annRow.box_height !== undefined ? Number(annRow.box_height) : undefined,
+        freehand_path: annRow.freehand_path || undefined,
+        category: annRow.category as PinCategory,
+        priority: annRow.priority as PinPriority,
+        resolution_status: annRow.resolution_status as ResolutionStatus,
+        is_resolved: Boolean(annRow.is_resolved),
+        created_by: annRow.created_by,
+        created_at: annRow.created_at,
+        resolved_by: annRow.resolved_by || undefined,
+        resolved_at: annRow.resolved_at || undefined,
+        comments: commentsByAnn.get(annRow.id) || [],
+      });
+      annotationsByAsset.set(annRow.asset_id, list);
+    }
 
-          annotations.push({
-            id: annRow.id,
-            asset_id: annRow.asset_id,
-            pin_number: annRow.pin_number,
-            markup_type: annRow.markup_type as MarkupType,
-            coord_x: Number(annRow.coord_x),
-            coord_y: Number(annRow.coord_y),
-            box_width: annRow.box_width ? Number(annRow.box_width) : undefined,
-            box_height: annRow.box_height ? Number(annRow.box_height) : undefined,
-            freehand_path: annRow.freehand_path || undefined,
-            category: annRow.category as PinCategory,
-            priority: annRow.priority as PinPriority,
-            resolution_status: annRow.resolution_status as ResolutionStatus,
-            is_resolved: Boolean(annRow.is_resolved),
-            created_by: annRow.created_by,
-            created_at: annRow.created_at,
-            resolved_by: annRow.resolved_by || undefined,
-            resolved_at: annRow.resolved_at || undefined,
-            comments
-          });
-        }
-        annStmt.free();
-
-        let metadata: any = {};
-        try {
-          metadata = JSON.parse(aRow.metadata_json || '{}');
-        } catch {
-          metadata = {};
-        }
-
-        assets.push({
-          id: aRow.id,
-          project_id: aRow.project_id,
-          parent_asset_id: aRow.parent_asset_id || undefined,
-          file_name: aRow.file_name,
-          media_type: aRow.media_type as MediaType,
-          preview_url: typeof aRow.preview_url === 'string' && aRow.preview_url.startsWith('data:image/svg+xml')
+    const assetsByProj = new Map<string, Asset[]>();
+    for (const aRow of assetRows) {
+      let metadata: any = {};
+      try {
+        metadata = JSON.parse(aRow.metadata_json || '{}');
+      } catch {
+        metadata = {};
+      }
+      const list = assetsByProj.get(aRow.project_id) || [];
+      list.push({
+        id: aRow.id,
+        project_id: aRow.project_id,
+        parent_asset_id: aRow.parent_asset_id || undefined,
+        file_name: aRow.file_name,
+        media_type: aRow.media_type as MediaType,
+        preview_url:
+          typeof aRow.preview_url === 'string' && aRow.preview_url.startsWith('data:image/svg+xml')
             ? aRow.preview_url.replace(/stopColor/g, 'stop-color')
             : aRow.preview_url,
-          watermarked_preview_url: aRow.watermarked_preview_url || undefined,
-          master_vault_key: aRow.master_vault_key,
-          version_number: Number(aRow.version_number),
-          version_label: aRow.version_label,
-          is_active: Boolean(aRow.is_active),
-          changelog: aRow.changelog || undefined,
-          uploaded_at: aRow.uploaded_at,
-          metadata: {
-            dimensions: metadata.dimensions || { width: 1100, height: 750 },
-            color_profile: metadata.color_profile || 'sRGB',
-            format: metadata.format || 'SVG',
-            file_size_bytes: metadata.file_size_bytes || 524288,
-            file_size_formatted: metadata.file_size_formatted || '512 KB',
-            orientation: metadata.orientation || 'landscape',
-            dpi: metadata.dpi || 300,
-            tags: metadata.tags || ['Deliverable']
-          },
-          annotations
-        });
-      }
-      aStmt.free();
-
-      // Fetch escrow transactions
-      const txStmt = db.prepare('SELECT * FROM transactions WHERE project_id = ? ORDER BY created_at ASC');
-      txStmt.bind([projId]);
-      const txs: EscrowTransaction[] = [];
-      while (txStmt.step()) {
-        const tRow = txStmt.getAsObject() as any;
-        txs.push({
-          id: tRow.id,
-          project_id: tRow.project_id,
-          amount: Number(tRow.amount),
-          currency: tRow.currency || 'NGN',
-          status: (tRow.status === 'released' ? 'released' : tRow.status === 'funded' ? 'funded' : 'pending'),
-          tx_hash: tRow.tx_hash,
-          signature: tRow.signature || undefined,
-          client_name: tRow.client_name || undefined,
-          notes: tRow.notes || undefined,
-          timestamp: tRow.created_at
-        });
-      }
-      txStmt.free();
-
-      projects.push({
-        id: pRow.id,
-        designer_id: pRow.designer_id,
-        title: pRow.title,
-        category: pRow.category,
-        client_name: pRow.client_name,
-        client_email: pRow.client_email,
-        client_company: pRow.client_company || '',
-        client_phone: pRow.client_phone || undefined,
-        client_whatsapp: pRow.client_whatsapp || undefined,
-        approval_stage: pRow.approval_stage as ApprovalStage,
-        escrow_amount: Number(pRow.escrow_amount),
-        escrow_status: pRow.escrow_status as EscrowStatus,
-        guest_token: pRow.guest_token,
-        created_at: pRow.created_at,
-        deadline: pRow.deadline || undefined,
-        brief: pRow.brief || undefined,
-        escrow_tx_hash: pRow.escrow_tx_hash || undefined,
-        updated_at: pRow.updated_at || undefined,
-        assets,
-        escrow_transactions: txs
+        watermarked_preview_url: aRow.watermarked_preview_url || undefined,
+        master_vault_key: aRow.master_vault_key,
+        version_number: Number(aRow.version_number),
+        version_label: aRow.version_label,
+        is_active: Boolean(aRow.is_active),
+        changelog: aRow.changelog || undefined,
+        uploaded_at: aRow.uploaded_at,
+        metadata: {
+          dimensions: metadata.dimensions || { width: 1100, height: 750 },
+          color_profile: metadata.color_profile || 'sRGB',
+          format: metadata.format || 'SVG',
+          file_size_bytes: metadata.file_size_bytes || 524288,
+          file_size_formatted: metadata.file_size_formatted || '512 KB',
+          orientation: metadata.orientation || 'landscape',
+          dpi: metadata.dpi || 300,
+          tags: metadata.tags || ['Deliverable'],
+        },
+        annotations: annotationsByAsset.get(aRow.id) || [],
       });
+      assetsByProj.set(aRow.project_id, list);
     }
-    pStmt.free();
+
+    const txsByProj = new Map<string, EscrowTransaction[]>();
+    for (const tRow of txRows) {
+      const list = txsByProj.get(tRow.project_id) || [];
+      list.push({
+        id: tRow.id,
+        project_id: tRow.project_id,
+        amount: Number(tRow.amount),
+        currency: tRow.currency || 'NGN',
+        status: tRow.status === 'released' ? 'released' : tRow.status === 'funded' ? 'funded' : 'pending',
+        tx_hash: tRow.tx_hash,
+        signature: tRow.signature || undefined,
+        client_name: tRow.client_name || undefined,
+        notes: tRow.notes || undefined,
+        timestamp: tRow.created_at,
+      });
+      txsByProj.set(tRow.project_id, list);
+    }
+
+    const projects: Project[] = pRows.map((pRow) => ({
+      id: pRow.id,
+      designer_id: pRow.designer_id,
+      title: pRow.title,
+      category: pRow.category,
+      client_name: pRow.client_name,
+      client_email: pRow.client_email,
+      client_company: pRow.client_company || '',
+      client_phone: pRow.client_phone || undefined,
+      client_whatsapp: pRow.client_whatsapp || undefined,
+      approval_stage: pRow.approval_stage as ApprovalStage,
+      escrow_amount: Number(pRow.escrow_amount),
+      escrow_status: pRow.escrow_status as EscrowStatus,
+      guest_token: pRow.guest_token,
+      created_at: pRow.created_at,
+      deadline: pRow.deadline || undefined,
+      brief: pRow.brief || undefined,
+      escrow_tx_hash: pRow.escrow_tx_hash || undefined,
+      updated_at: pRow.updated_at || undefined,
+      assets: assetsByProj.get(pRow.id) || [],
+      escrow_transactions: txsByProj.get(pRow.id) || [],
+    }));
 
     if (filters?.query) {
       const q = filters.query.toLowerCase();
@@ -962,11 +944,29 @@ export const sqlService = {
     if (!proj.designer_id) {
       throw new Error('Project owner (designer_id) is required.');
     }
-    const db = await getSqlDb();
+    const db = await getDbClient();
     await this.ensureUserWorkspaceTable(proj.designer_id);
-    db.run(
-      `INSERT OR REPLACE INTO projects (id, designer_id, title, category, client_name, client_email, client_company, client_phone, client_whatsapp, approval_stage, escrow_amount, escrow_status, guest_token, deadline, brief, escrow_tx_hash, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+
+    await db.execute(
+      `INSERT INTO projects (id, designer_id, title, category, client_name, client_email, client_company, client_phone, client_whatsapp, approval_stage, escrow_amount, escrow_status, guest_token, deadline, brief, escrow_tx_hash, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         designer_id = EXCLUDED.designer_id,
+         title = EXCLUDED.title,
+         category = EXCLUDED.category,
+         client_name = EXCLUDED.client_name,
+         client_email = EXCLUDED.client_email,
+         client_company = EXCLUDED.client_company,
+         client_phone = EXCLUDED.client_phone,
+         client_whatsapp = EXCLUDED.client_whatsapp,
+         approval_stage = EXCLUDED.approval_stage,
+         escrow_amount = EXCLUDED.escrow_amount,
+         escrow_status = EXCLUDED.escrow_status,
+         guest_token = EXCLUDED.guest_token,
+         deadline = EXCLUDED.deadline,
+         brief = EXCLUDED.brief,
+         escrow_tx_hash = EXCLUDED.escrow_tx_hash,
+         updated_at = EXCLUDED.updated_at`,
       [
         proj.id,
         proj.designer_id,
@@ -985,15 +985,25 @@ export const sqlService = {
         proj.brief || null,
         proj.escrow_tx_hash || null,
         proj.created_at,
-        proj.updated_at || proj.created_at
+        proj.updated_at || proj.created_at,
       ]
     );
 
-    // Insert assets
     for (const a of proj.assets) {
-      db.run(
-        `INSERT OR REPLACE INTO assets (id, project_id, parent_asset_id, file_name, media_type, preview_url, watermarked_preview_url, master_vault_key, version_number, version_label, is_active, changelog, metadata_json, uploaded_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      await db.execute(
+        `INSERT INTO assets (id, project_id, parent_asset_id, file_name, media_type, preview_url, watermarked_preview_url, master_vault_key, version_number, version_label, is_active, changelog, metadata_json, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           file_name = EXCLUDED.file_name,
+           media_type = EXCLUDED.media_type,
+           preview_url = EXCLUDED.preview_url,
+           watermarked_preview_url = EXCLUDED.watermarked_preview_url,
+           master_vault_key = EXCLUDED.master_vault_key,
+           version_number = EXCLUDED.version_number,
+           version_label = EXCLUDED.version_label,
+           is_active = EXCLUDED.is_active,
+           changelog = EXCLUDED.changelog,
+           metadata_json = EXCLUDED.metadata_json`,
         [
           a.id,
           a.project_id,
@@ -1005,17 +1015,31 @@ export const sqlService = {
           a.master_vault_key,
           a.version_number,
           a.version_label,
-          a.is_active ? 1 : 0,
+          Boolean(a.is_active),
           a.changelog || null,
           JSON.stringify(a.metadata || {}),
-          a.uploaded_at
+          a.uploaded_at,
         ]
       );
 
       for (const ann of a.annotations) {
-        db.run(
-          `INSERT OR REPLACE INTO annotations (id, asset_id, pin_number, markup_type, coord_x, coord_y, box_width, box_height, freehand_path, category, priority, resolution_status, is_resolved, created_by, created_at, resolved_by, resolved_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        await db.execute(
+          `INSERT INTO annotations (id, asset_id, pin_number, markup_type, coord_x, coord_y, box_width, box_height, freehand_path, category, priority, resolution_status, is_resolved, created_by, created_at, resolved_by, resolved_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET
+             pin_number = EXCLUDED.pin_number,
+             markup_type = EXCLUDED.markup_type,
+             coord_x = EXCLUDED.coord_x,
+             coord_y = EXCLUDED.coord_y,
+             box_width = EXCLUDED.box_width,
+             box_height = EXCLUDED.box_height,
+             freehand_path = EXCLUDED.freehand_path,
+             category = EXCLUDED.category,
+             priority = EXCLUDED.priority,
+             resolution_status = EXCLUDED.resolution_status,
+             is_resolved = EXCLUDED.is_resolved,
+             resolved_by = EXCLUDED.resolved_by,
+             resolved_at = EXCLUDED.resolved_at`,
           [
             ann.id,
             ann.asset_id,
@@ -1029,37 +1053,41 @@ export const sqlService = {
             ann.category,
             ann.priority,
             ann.resolution_status,
-            ann.is_resolved ? 1 : 0,
+            Boolean(ann.is_resolved),
             ann.created_by,
             ann.created_at,
             ann.resolved_by || null,
-            ann.resolved_at || null
+            ann.resolved_at || null,
           ]
         );
 
         for (const comm of ann.comments) {
-          db.run(
-            `INSERT OR REPLACE INTO comments (id, annotation_id, author_name, author_email, is_client, message, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          await db.execute(
+            `INSERT INTO comments (id, annotation_id, author_name, author_email, is_client, message, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET
+               message = EXCLUDED.message`,
             [
               comm.id,
               comm.annotation_id,
               comm.author_name,
               comm.author_email || null,
-              comm.is_client ? 1 : 0,
+              Boolean(comm.is_client),
               comm.message,
-              comm.created_at
+              comm.created_at,
             ]
           );
         }
       }
     }
 
-    // Insert transactions
     for (const tx of proj.escrow_transactions) {
-      db.run(
-        `INSERT OR REPLACE INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      await db.execute(
+        `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           status = EXCLUDED.status,
+           notes = EXCLUDED.notes`,
         [
           tx.id,
           tx.project_id,
@@ -1071,18 +1099,20 @@ export const sqlService = {
           tx.signature || null,
           tx.client_name || null,
           tx.notes || null,
-          tx.timestamp
+          tx.timestamp,
         ]
       );
     }
 
     await this.lockProjectInUserVault(proj.designer_id, proj.id, 'owner');
-    saveSqlDb();
+    db.save();
   },
 
   async getProjectById(id: string): Promise<Project | null> {
-    const projects = await this.getFullProjects();
-    return projects.find((p) => p.id === id) || null;
+    const db = await getDbClient();
+    const pRows = await db.query<any>('SELECT * FROM projects WHERE id = ? LIMIT 1', [id]);
+    const list = await this.hydrateProjectsFromRows(db, pRows);
+    return list[0] || null;
   },
 
   async getProjectByGuestToken(token: string): Promise<Project | null> {
@@ -1108,7 +1138,7 @@ export const sqlService = {
     if (!params.designer_id) {
       throw new Error('Authenticated user ID is required to create a project.');
     }
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const id = `proj_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const guestToken = `pm_sec_${crypto.randomBytes(12).toString('hex')}`;
     const now = new Date().toISOString();
@@ -1117,7 +1147,7 @@ export const sqlService = {
 
     await this.ensureUserWorkspaceTable(designerId);
 
-    db.run(
+    await db.execute(
       `INSERT INTO projects (id, designer_id, title, category, client_name, client_email, client_company, approval_stage, escrow_amount, escrow_status, guest_token, deadline, brief, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -1135,14 +1165,12 @@ export const sqlService = {
         params.deadline || null,
         params.brief || null,
         now,
-        now
+        now,
       ]
     );
 
-    // Lock project exclusively inside this user's dedicated table
     await this.lockProjectInUserVault(designerId, id, 'owner');
 
-    // Initial asset
     const assetId = `asset_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const initialUrl = params.initial_file_url || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1200&q=80';
     const initialName = params.initial_file_name || `${params.title.replace(/\s+/g, '_')}_v1.0.svg`;
@@ -1155,12 +1183,12 @@ export const sqlService = {
       file_size_formatted: '410 KB',
       orientation: 'landscape',
       dpi: 300,
-      tags: params.tags || ['Deliverable', 'Initial Draft']
+      tags: params.tags || ['Deliverable', 'Initial Draft'],
     };
 
-    db.run(
+    await db.execute(
       `INSERT INTO assets (id, project_id, file_name, media_type, preview_url, master_vault_key, version_number, version_label, is_active, changelog, metadata_json, uploaded_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         assetId,
         id,
@@ -1170,17 +1198,17 @@ export const sqlService = {
         `vault://masters/${id}/${initialName}`,
         1.0,
         'v1.0',
+        true,
         'Initial client deliverable upload.',
         JSON.stringify(metadata),
-        now
+        now,
       ]
     );
 
-    // Escrow transaction if funded
     if (escrowAmount > 0) {
       const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const txHash = generateTxHash();
-      db.run(
+      await db.execute(
         `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, client_name, notes, created_at, locked_at)
          VALUES (?, ?, ?, ?, 'NGN', 'funded', ?, ?, ?, ?, ?)`,
         [
@@ -1192,7 +1220,7 @@ export const sqlService = {
           params.client_name,
           `Initial milestone deposit of ₦${escrowAmount.toLocaleString('en-NG')} placed into milestone escrow vault.`,
           now,
-          now
+          now,
         ]
       );
     }
@@ -1202,20 +1230,20 @@ export const sqlService = {
       actorName: 'Designer',
       role: 'designer',
       eventType: 'project.create',
-      description: `Created new project "${params.title}" with ₦${escrowAmount.toLocaleString('en-NG')} milestone escrow.`
+      description: `Created new project "${params.title}" with ₦${escrowAmount.toLocaleString('en-NG')} milestone escrow.`,
     });
 
-    saveSqlDb();
+    db.save();
     const created = await this.getProjectById(id);
     return created!;
   },
 
   async updateApprovalStage(projectId: string, stage: ApprovalStage, actorName = 'User'): Promise<Project | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
     const now = new Date().toISOString();
-    db.run(
+    await db.execute(
       `UPDATE projects SET approval_stage = ?, updated_at = ? WHERE id = ?`,
       [stage, now, projectId]
     );
@@ -1225,21 +1253,24 @@ export const sqlService = {
       actorName,
       role: 'client',
       eventType: 'stage.update',
-      description: `Updated project approval status to [${stage.toUpperCase()}].`
+      description: `Updated project approval status to [${stage.toUpperCase()}].`,
     });
 
-    saveSqlDb();
+    db.save();
     return await this.getProjectById(projectId);
   },
 
-  async updateProjectReviewDetails(projectId: string, data: {
-    client_name?: string;
-    client_company?: string;
-    client_email?: string;
-    client_phone?: string;
-    escrow_amount?: number;
-  }): Promise<Project | null> {
-    const db = await getSqlDb();
+  async updateProjectReviewDetails(
+    projectId: string,
+    data: {
+      client_name?: string;
+      client_company?: string;
+      client_email?: string;
+      client_phone?: string;
+      escrow_amount?: number;
+    }
+  ): Promise<Project | null> {
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
 
@@ -1247,10 +1278,10 @@ export const sqlService = {
     const newName = data.client_name !== undefined ? data.client_name : project.client_name;
     const newCompany = data.client_company !== undefined ? data.client_company : project.client_company;
     const newEmail = data.client_email !== undefined ? data.client_email : project.client_email;
-    const newPhone = data.client_phone !== undefined ? data.client_phone : (project.client_phone || null);
+    const newPhone = data.client_phone !== undefined ? data.client_phone : project.client_phone || null;
     const newEscrow = data.escrow_amount !== undefined ? Number(data.escrow_amount) : project.escrow_amount;
 
-    db.run(
+    await db.execute(
       `UPDATE projects SET client_name = ?, client_company = ?, client_email = ?, client_phone = ?, escrow_amount = ?, updated_at = ? WHERE id = ?`,
       [newName, newCompany, newEmail, newPhone, newEscrow, now, projectId]
     );
@@ -1260,10 +1291,10 @@ export const sqlService = {
       actorName: newName || 'Client Reviewer',
       role: 'client',
       eventType: 'project.update_details',
-      description: `Updated review client details & escrow amount (₦${newEscrow.toLocaleString('en-NG')}).`
+      description: `Updated review client details & escrow amount (₦${newEscrow.toLocaleString('en-NG')}).`,
     });
 
-    saveSqlDb();
+    db.save();
     return await this.getProjectById(projectId);
   },
 
@@ -1276,16 +1307,14 @@ export const sqlService = {
     metadata?: any,
     actorName = 'Designer'
   ): Promise<Asset | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
 
-    // Set other assets inactive
-    db.run(`UPDATE assets SET is_active = 0 WHERE project_id = ?`, [projectId]);
+    await db.execute(`UPDATE assets SET is_active = ? WHERE project_id = ?`, [false, projectId]);
 
-    const nextVerNumber = project.assets.length > 0 
-      ? Math.max(...project.assets.map(a => a.version_number)) + 1.0 
-      : 1.0;
+    const nextVerNumber =
+      project.assets.length > 0 ? Math.max(...project.assets.map((a) => a.version_number)) + 1.0 : 1.0;
     const nextVerLabel = `v${nextVerNumber.toFixed(1)}`;
     const assetId = `asset_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
@@ -1298,12 +1327,12 @@ export const sqlService = {
       file_size_formatted: '512 KB',
       orientation: 'landscape',
       dpi: 300,
-      tags: ['Revision', nextVerLabel]
+      tags: ['Revision', nextVerLabel],
     };
 
-    db.run(
+    await db.execute(
       `INSERT INTO assets (id, project_id, file_name, media_type, preview_url, master_vault_key, version_number, version_label, is_active, changelog, metadata_json, uploaded_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         assetId,
         projectId,
@@ -1313,14 +1342,14 @@ export const sqlService = {
         `vault://masters/${projectId}/${fileName}`,
         nextVerNumber,
         nextVerLabel,
+        true,
         changelog,
         JSON.stringify(meta),
-        now
+        now,
       ]
     );
 
-    // If project was changes_requested, flip back to awaiting_client_review
-    db.run(
+    await db.execute(
       `UPDATE projects SET approval_stage = 'awaiting_client_review', updated_at = ? WHERE id = ?`,
       [now, projectId]
     );
@@ -1330,29 +1359,30 @@ export const sqlService = {
       actorName,
       role: 'designer',
       eventType: 'asset.upload',
-      description: `Ingested new deliverable asset version ${nextVerLabel}: "${fileName}".`
+      description: `Ingested new deliverable asset version ${nextVerLabel}: "${fileName}".`,
     });
 
-    saveSqlDb();
+    db.save();
     const updated = await this.getProjectById(projectId);
-    return updated?.assets.find(a => a.id === assetId) || null;
+    return updated?.assets.find((a) => a.id === assetId) || null;
   },
 
   async setActiveAsset(projectId: string, assetId: string, actorName = 'User'): Promise<boolean> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return false;
-    db.run(`UPDATE assets SET is_active = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE project_id = ?`, [assetId, projectId]);
-    
+
+    await db.execute(`UPDATE assets SET is_active = (id = ?) WHERE project_id = ?`, [assetId, projectId]);
+
     await this.logAuditEvent({
       userId: project.designer_id,
       actorName,
       role: 'system',
       eventType: 'asset.activate',
-      description: `Active revision switched to asset ${assetId}.`
+      description: `Active revision switched to asset ${assetId}.`,
     });
 
-    saveSqlDb();
+    db.save();
     return true;
   },
 
@@ -1373,10 +1403,10 @@ export const sqlService = {
     },
     actorName?: string
   ): Promise<Annotation | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
-    const asset = project.assets.find(a => a.id === assetId);
+    const asset = project.assets.find((a) => a.id === assetId);
     if (!asset) return null;
 
     const annId = `ann_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -1384,9 +1414,9 @@ export const sqlService = {
     const now = new Date().toISOString();
     const createdBy = data.created_by || actorName || 'Client Reviewer';
 
-    db.run(
+    await db.execute(
       `INSERT INTO annotations (id, asset_id, pin_number, markup_type, coord_x, coord_y, box_width, box_height, freehand_path, category, priority, resolution_status, is_resolved, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', 0, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', ?, ?, ?)`,
       [
         annId,
         assetId,
@@ -1399,22 +1429,24 @@ export const sqlService = {
         data.freehand_path || null,
         data.category || 'visual',
         data.priority || 'medium',
+        false,
         createdBy,
-        now
+        now,
       ]
     );
 
-    // Initial message comment
     const commId = `comm_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    db.run(
+    await db.execute(
       `INSERT INTO comments (id, annotation_id, author_name, is_client, message, created_at)
-       VALUES (?, ?, ?, 1, ?, ?)`,
-      [commId, annId, createdBy, data.initial_message, now]
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [commId, annId, createdBy, true, data.initial_message, now]
     );
 
-    // Update project stage to changes_requested if it was in review
     if (project.approval_stage === 'awaiting_client_review') {
-      db.run(`UPDATE projects SET approval_stage = 'changes_requested', updated_at = ? WHERE id = ?`, [now, projectId]);
+      await db.execute(
+        `UPDATE projects SET approval_stage = 'changes_requested', updated_at = ? WHERE id = ?`,
+        [now, projectId]
+      );
     }
 
     await this.logAuditEvent({
@@ -1422,13 +1454,13 @@ export const sqlService = {
       actorName: createdBy,
       role: 'client',
       eventType: 'pin.create',
-      description: `Attached Pin #${pinNumber} (${data.category || 'visual'}, ${data.priority || 'medium'} priority) at (${data.coord_x.toFixed(1)}%, ${data.coord_y.toFixed(1)}%).`
+      description: `Attached Pin #${pinNumber} (${data.category || 'visual'}, ${data.priority || 'medium'} priority) at (${data.coord_x.toFixed(1)}%, ${data.coord_y.toFixed(1)}%).`,
     });
 
-    saveSqlDb();
+    db.save();
     const updated = await this.getProjectById(projectId);
-    const updatedAsset = updated?.assets.find(a => a.id === assetId);
-    return updatedAsset?.annotations.find(a => a.id === annId) || null;
+    const updatedAsset = updated?.assets.find((a) => a.id === assetId);
+    return updatedAsset?.annotations.find((a) => a.id === annId) || null;
   },
 
   async updateAnnotationStatus(
@@ -1437,14 +1469,14 @@ export const sqlService = {
     status: ResolutionStatus,
     resolvedBy = 'Designer'
   ): Promise<Annotation | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const existingProj = await this.getProjectById(projectId);
     if (!existingProj) return null;
     const now = new Date().toISOString();
-    const isResolved = status === 'resolved' ? 1 : 0;
+    const isResolved = status === 'resolved';
     const resolvedAt = status === 'resolved' ? now : null;
 
-    db.run(
+    await db.execute(
       `UPDATE annotations SET resolution_status = ?, is_resolved = ?, resolved_by = ?, resolved_at = ? WHERE id = ?`,
       [status, isResolved, resolvedBy, resolvedAt, annotationId]
     );
@@ -1454,13 +1486,13 @@ export const sqlService = {
       actorName: resolvedBy,
       role: 'designer',
       eventType: 'pin.resolve',
-      description: `Updated pin feedback status to [${status.toUpperCase()}].`
+      description: `Updated pin feedback status to [${status.toUpperCase()}].`,
     });
 
-    saveSqlDb();
+    db.save();
     const project = await this.getProjectById(projectId);
     for (const a of project?.assets || []) {
-      const match = a.annotations.find(ann => ann.id === annotationId);
+      const match = a.annotations.find((ann) => ann.id === annotationId);
       if (match) return match;
     }
     return null;
@@ -1471,27 +1503,32 @@ export const sqlService = {
     annotationId: string,
     data: { message?: string; category?: PinCategory; priority?: PinPriority; coord_x?: number; coord_y?: number }
   ): Promise<Annotation | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     if (data.category) {
-      db.run('UPDATE annotations SET category = ? WHERE id = ?', [data.category, annotationId]);
+      await db.execute('UPDATE annotations SET category = ? WHERE id = ?', [data.category, annotationId]);
     }
     if (data.priority) {
-      db.run('UPDATE annotations SET priority = ? WHERE id = ?', [data.priority, annotationId]);
+      await db.execute('UPDATE annotations SET priority = ? WHERE id = ?', [data.priority, annotationId]);
     }
     if (data.coord_x !== undefined && data.coord_y !== undefined) {
-      db.run('UPDATE annotations SET coord_x = ?, coord_y = ? WHERE id = ?', [data.coord_x, data.coord_y, annotationId]);
+      await db.execute('UPDATE annotations SET coord_x = ?, coord_y = ? WHERE id = ?', [
+        data.coord_x,
+        data.coord_y,
+        annotationId,
+      ]);
     }
     if (data.message) {
       const now = new Date().toISOString();
       const commId = `comm_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      db.run('INSERT INTO comments (id, annotation_id, author_name, is_client, message, created_at) VALUES (?, ?, ?, 1, ?, ?)',
-        [commId, annotationId, 'Reviewer', data.message, now]
+      await db.execute(
+        'INSERT INTO comments (id, annotation_id, author_name, is_client, message, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [commId, annotationId, 'Reviewer', true, data.message, now]
       );
     }
-    saveSqlDb();
+    db.save();
     const project = await this.getProjectById(projectId);
     for (const a of project?.assets || []) {
-      const match = a.annotations.find(ann => ann.id === annotationId);
+      const match = a.annotations.find((ann) => ann.id === annotationId);
       if (match) return match;
     }
     return null;
@@ -1502,16 +1539,16 @@ export const sqlService = {
     annotationId: string,
     data: { author_name: string; is_client: boolean; message: string }
   ): Promise<Comment | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
     const id = `comm_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
 
-    db.run(
+    await db.execute(
       `INSERT INTO comments (id, annotation_id, author_name, is_client, message, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, annotationId, data.author_name, data.is_client ? 1 : 0, data.message, now]
+      [id, annotationId, data.author_name, Boolean(data.is_client), data.message, now]
     );
 
     await this.logAuditEvent({
@@ -1519,66 +1556,53 @@ export const sqlService = {
       actorName: data.author_name,
       role: data.is_client ? 'client' : 'designer',
       eventType: 'comment.add',
-      description: `Replied to pushpin thread: "${data.message.slice(0, 60)}..."`
+      description: `Replied to pushpin thread: "${data.message.slice(0, 60)}..."`,
     });
 
-    saveSqlDb();
+    db.save();
     return {
       id,
       annotation_id: annotationId,
       author_name: data.author_name,
-      is_client: data.is_client,
+      is_client: Boolean(data.is_client),
       message: data.message,
-      created_at: now
+      created_at: now,
     };
   },
 
   async deleteAnnotation(projectId: string, annotationId: string, actorName = 'User'): Promise<boolean> {
-    const db = await getSqlDb();
-    
-    // 1. Identify which asset this annotation belongs to and what its pin number was
-    const findStmt = db.prepare('SELECT asset_id, pin_number FROM annotations WHERE id = ?');
-    findStmt.bind([annotationId]);
-    let assetId = '';
-    let deletedPinNumber = 0;
-    if (findStmt.step()) {
-      const row = findStmt.getAsObject() as any;
-      assetId = row.asset_id;
-      deletedPinNumber = Number(row.pin_number) || 0;
-    }
-    findStmt.free();
+    const db = await getDbClient();
 
-    // 2. Delete comments and the annotation
-    db.run('DELETE FROM comments WHERE annotation_id = ?', [annotationId]);
-    db.run('DELETE FROM annotations WHERE id = ?', [annotationId]);
+    const findRow = await db.queryOne<{ asset_id: string; pin_number: number }>(
+      'SELECT asset_id, pin_number FROM annotations WHERE id = ? LIMIT 1',
+      [annotationId]
+    );
+    const assetId = findRow?.asset_id || '';
+    const deletedPinNumber = Number(findRow?.pin_number) || 0;
 
-    // 3. Renumber all remaining annotations on this asset sequentially: 1, 2, 3...
+    await db.execute('DELETE FROM comments WHERE annotation_id = ?', [annotationId]);
+    await db.execute('DELETE FROM annotations WHERE id = ?', [annotationId]);
+
     if (assetId) {
-      const annStmt = db.prepare('SELECT id FROM annotations WHERE asset_id = ? ORDER BY pin_number ASC, created_at ASC');
-      annStmt.bind([assetId]);
-      const remainingIds: string[] = [];
-      while (annStmt.step()) {
-        const row = annStmt.getAsObject() as any;
-        remainingIds.push(row.id);
-      }
-      annStmt.free();
-
-      for (let i = 0; i < remainingIds.length; i++) {
-        const newNumber = i + 1;
-        db.run('UPDATE annotations SET pin_number = ? WHERE id = ?', [newNumber, remainingIds[i]]);
+      const remainingRows = await db.query<{ id: string }>(
+        'SELECT id FROM annotations WHERE asset_id = ? ORDER BY pin_number ASC, created_at ASC',
+        [assetId]
+      );
+      for (let i = 0; i < remainingRows.length; i++) {
+        await db.execute('UPDATE annotations SET pin_number = ? WHERE id = ?', [i + 1, remainingRows[i].id]);
       }
     }
-    
+
     const project = await this.getProjectById(projectId);
     await this.logAuditEvent({
       userId: project?.designer_id,
       actorName,
       role: 'designer',
       eventType: 'pin.delete',
-      description: `Removed annotation pin #${deletedPinNumber || annotationId}. Renumbered remaining pins sequentially.`
+      description: `Removed annotation pin #${deletedPinNumber || annotationId}. Renumbered remaining pins sequentially.`,
     });
 
-    saveSqlDb();
+    db.save();
     return true;
   },
 
@@ -1587,7 +1611,7 @@ export const sqlService = {
     data: { signature: string; notes?: string },
     actorName = 'Commercial Client'
   ): Promise<{ project: Project; transaction: EscrowTransaction } | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
 
@@ -1595,14 +1619,12 @@ export const sqlService = {
     const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const txHash = generateTxHash();
 
-    // 1. Update project status to approved and released
-    db.run(
+    await db.execute(
       `UPDATE projects SET approval_stage = 'approved', escrow_status = 'released', updated_at = ? WHERE id = ?`,
       [now, projectId]
     );
 
-    // 2. Insert transaction
-    db.run(
+    await db.execute(
       `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at, released_at)
        VALUES (?, ?, ?, ?, 'NGN', 'released', ?, ?, ?, ?, ?, ?)`,
       [
@@ -1615,7 +1637,7 @@ export const sqlService = {
         project.client_name,
         data.notes || `Formal milestone escrow settlement released upon legal client sign-off.`,
         now,
-        now
+        now,
       ]
     );
 
@@ -1624,10 +1646,10 @@ export const sqlService = {
       actorName: project.client_name || actorName,
       role: 'client',
       eventType: 'escrow.release',
-      description: `Released ₦${project.escrow_amount.toLocaleString('en-NG')} milestone escrow with cryptographic signature (${data.signature.slice(0, 16)}...).`
+      description: `Released ₦${project.escrow_amount.toLocaleString('en-NG')} milestone escrow with cryptographic signature (${data.signature.slice(0, 16)}...).`,
     });
 
-    saveSqlDb();
+    db.save();
     const updated = await this.getProjectById(projectId);
     const tx: EscrowTransaction = {
       id: txId,
@@ -1639,13 +1661,13 @@ export const sqlService = {
       signature: data.signature,
       client_name: project.client_name,
       notes: data.notes,
-      timestamp: now
+      timestamp: now,
     };
     return { project: updated!, transaction: tx };
   },
 
   async fundEscrow(projectId: string, amount: number, txHash?: string, actorName = 'Client'): Promise<Project | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
 
@@ -1653,12 +1675,12 @@ export const sqlService = {
     const hash = txHash || generateTxHash();
     const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
-    db.run(
+    await db.execute(
       `UPDATE projects SET escrow_status = 'funded', escrow_amount = ?, updated_at = ? WHERE id = ?`,
       [amount, now, projectId]
     );
 
-    db.run(
+    await db.execute(
       `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, client_name, notes, created_at, locked_at)
        VALUES (?, ?, ?, ?, 'NGN', 'funded', ?, ?, 'Milestone escrow deposit funded.', ?, ?)`,
       [txId, projectId, project.designer_id, amount, hash, project.client_name, now, now]
@@ -1669,20 +1691,20 @@ export const sqlService = {
       actorName,
       role: 'client',
       eventType: 'escrow.fund',
-      description: `Milestone escrow deposit funded with ₦${amount.toLocaleString('en-NG')}.`
+      description: `Milestone escrow deposit funded with ₦${amount.toLocaleString('en-NG')}.`,
     });
 
-    saveSqlDb();
+    db.save();
     return await this.getProjectById(projectId);
   },
 
   async disputeEscrow(projectId: string, reason?: string, actorName = 'Client'): Promise<Project | null> {
-    const db = await getSqlDb();
+    const db = await getDbClient();
     const project = await this.getProjectById(projectId);
     if (!project) return null;
     const now = new Date().toISOString();
 
-    db.run(
+    await db.execute(
       `UPDATE projects SET escrow_status = 'disputed', updated_at = ? WHERE id = ?`,
       [now, projectId]
     );
@@ -1692,22 +1714,21 @@ export const sqlService = {
       actorName,
       role: 'client',
       eventType: 'escrow.dispute',
-      description: `Escrow dispute raised: ${reason || 'Deliverable specs under mediation.'}`
+      description: `Escrow dispute raised: ${reason || 'Deliverable specs under mediation.'}`,
     });
 
-    saveSqlDb();
+    db.save();
     return await this.getProjectById(projectId);
   },
 
   async seedInitialDataIfEmpty(initialData: { users: User[]; projects: Project[] }): Promise<void> {
-    const db = await getSqlDb();
-    const userRes = db.exec('SELECT COUNT(*) as count FROM users');
-    const userCount = (userRes[0]?.values[0][0] as number) || 0;
-    const projRes = db.exec('SELECT COUNT(*) as count FROM projects');
-    const projCount = (projRes[0]?.values[0][0] as number) || 0;
+    const db = await getDbClient();
+    const userRow = await db.queryOne<{ c: any }>('SELECT COUNT(*) as c FROM users');
+    const userCount = Number(userRow?.c || 0);
+    const projRow = await db.queryOne<{ c: any }>('SELECT COUNT(*) as c FROM projects');
+    const projCount = Number(projRow?.c || 0);
 
     if (userCount > 0) {
-      // Ensure every existing user has their own locked workspace table initialized
       const users = await this.getAllUsers();
       for (const u of users) {
         await this.ensureUserWorkspaceTable(u.id);
@@ -1716,12 +1737,11 @@ export const sqlService = {
       return;
     }
 
-    console.log('[SQL Database] Initializing user accounts & per-user vault tables...');
+    console.log(`[SQL Database:${db.engine}] Initializing user accounts & per-user vault tables...`);
 
     for (const u of initialData.users) {
-      const existing = await this.getUserById(u.id);
-      const existingEmail = existing || (await this.getUserByEmail(u.email));
-      if (!existingEmail) {
+      const existing = (await this.getUserById(u.id)) || (await this.getUserByEmail(u.email));
+      if (!existing) {
         await this.createUser({
           id: u.id,
           name: u.name,
@@ -1730,15 +1750,14 @@ export const sqlService = {
           role: u.role,
           company: u.company,
           avatar_url: u.avatar_url,
-          auth_provider: u.auth_provider || 'email'
+          auth_provider: u.auth_provider || 'email',
         });
       } else {
-        await this.ensureUserWorkspaceTable(existingEmail.id);
+        await this.ensureUserWorkspaceTable(existing.id);
       }
     }
 
     if (projCount === 0) {
-      // Seed demo showcase project strictly into demo designer usr_designer_1's vault
       for (const p of initialData.projects) {
         await this.insertFullProject(p);
       }
@@ -1750,7 +1769,7 @@ export const sqlService = {
         bankName: 'Guaranty Trust Bank (GTBank)',
         accountName: 'Otuyelu Adeyiyinsola',
         recipientCode: 'RCP_GTB_OTUYELU',
-        isVerified: true
+        isVerified: true,
       });
 
       await this.logAuditEvent({
@@ -1759,11 +1778,11 @@ export const sqlService = {
         role: 'designer',
         eventType: 'workspace.init',
         description: 'Initialized CanvrLab studio workspace and uploaded Lumina Dynamics Brand Master Spec v1.0.',
-        ipAddress: '197.210.53.42'
+        ipAddress: '197.210.53.42',
       });
     }
 
-    saveSqlDb();
+    db.save();
   },
 
   async resetUserDemoWorkspace(userId: string, initialData: { projects: Project[] }): Promise<Project[]> {
@@ -1818,5 +1837,5 @@ export const sqlService = {
 
   async resetToDemo(initialData: { users: User[]; projects: Project[] }): Promise<void> {
     await this.seedInitialDataIfEmpty(initialData);
-  }
+  },
 };

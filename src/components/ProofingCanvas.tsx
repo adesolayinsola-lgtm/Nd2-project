@@ -392,7 +392,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
     autoFitArtworkToScreen();
   }, [activeAsset?.id, deviceType, orientation]);
 
-  const nextPinNumber = activeAsset && activeAsset.annotations.length > 0
+  const nextPinNumber = activeAsset && Array.isArray(activeAsset.annotations) && activeAsset.annotations.length > 0
     ? Math.max(...activeAsset.annotations.map((p) => p.pin_number)) + 1
     : 1;
 
@@ -734,7 +734,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
     }
   };
 
-  const allAnnotations = activeAsset
+  const allAnnotations = activeAsset && Array.isArray(activeAsset.annotations)
     ? [...activeAsset.annotations].sort((a, b) => a.pin_number - b.pin_number)
     : [];
 
@@ -801,7 +801,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   };
 
   return (
-    <div className={`flex-1 flex flex-col overflow-hidden select-none transition-colors ${
+    <div className={`flex-1 min-h-0 flex flex-col overflow-hidden select-none transition-colors ${
       isDark ? 'bg-[#080706] text-[#f7f2eb]' : 'bg-[#fdfbf7] text-[#1c1611]'
     }`}>
       
@@ -1011,7 +1011,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
       )}
 
       {/* 2. Main Review Stage: Moveable & Pannable Canvas with Left Floating Vertical Tool Island */}
-      <div className="flex-1 flex overflow-hidden relative">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         
         {/* Adaptive Tool Dock: Bottom Horizontal Dock on Mobile, Compact/Full Left Island on Tablet/Laptop/Desktop */}
         {(() => {
@@ -1264,7 +1264,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
             padding: `${dimensions.canvasPadding}px`,
             paddingBottom: isMobile ? `${dimensions.canvasPadding + 56}px` : `${dimensions.canvasPadding}px`,
           }}
-          className={`flex-1 relative overflow-hidden flex items-center justify-center transition-colors wan-dot-grid-canvas-white ${
+          className={`flex-1 min-h-0 relative overflow-hidden flex items-center justify-center transition-colors wan-dot-grid-canvas-white ${
             toolMode === 'pan' || isSpacePressed
               ? isPanning
                 ? 'cursor-grabbing'

@@ -18,17 +18,18 @@ export const VersionCompareModal: React.FC<VersionCompareModalProps> = ({
   const [compareMode, setCompareMode] = useState<'slider' | 'opacity' | 'side-by-side'>('opacity');
   const [sliderPosition, setSliderPosition] = useState<number>(50); // percentage for split wipe
   const [opacityValue, setOpacityValue] = useState<number>(50); // 0 to 100% for opacity overlay fade
+  const assets = project.assets || [];
   const [leftVerIndex, setLeftVerIndex] = useState<number>(0);
-  const [rightVerIndex, setRightVerIndex] = useState<number>(Math.min(1, Math.max(0, project.assets.length - 1)));
+  const [rightVerIndex, setRightVerIndex] = useState<number>(Math.min(1, Math.max(0, assets.length - 1)));
 
   const sliderContainerRef = useRef<HTMLDivElement>(null);
   const isDraggingSlider = useRef<boolean>(false);
 
-  if (!isOpen || project.assets.length < 2) return null;
+  if (!isOpen || assets.length < 2) return null;
   const isDark = theme === 'dark';
 
-  const leftVer: Asset = project.assets[leftVerIndex] || project.assets[0];
-  const rightVer: Asset = project.assets[rightVerIndex] || project.assets[1];
+  const leftVer: Asset = assets[leftVerIndex] || assets[0];
+  const rightVer: Asset = assets[rightVerIndex] || assets[1];
 
   const handleSliderMove = (clientX: number) => {
     if (!sliderContainerRef.current) return;

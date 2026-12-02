@@ -29,6 +29,7 @@ import { Theme } from '../types/theme';
 import { supabase, checkSupabaseHealth } from '../lib/supabase';
 import { api } from '../api/client';
 import { clearSessionToken, saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
+import { prepareImageDataUrl } from '../utils/imageUpload';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
@@ -270,6 +271,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         return;
       }
 
+      if (!supabase) {
+        if (!initialUser && isSubscribed) {
+          setIsAuthenticated(false);
+          setViewState('auth');
+        }
+        return;
+      }
+
       try {
         const { data: { user: sbUser }, error } = await supabase.auth.getUser();
         if (error || !sbUser) {
@@ -354,8 +363,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     checkSupabaseSession();
 
     // Listen to real-time auth state updates (including OAuth redirect callbacks)
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (!isSubscribed) return;
+    const authListener = supabase
+      ? supabase.auth.onAuthStateChange(async (event, session) => {
+          if (!isSubscribed || !supabase) return;
 
       if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && session?.user) {
         const sbUser = session.user;
@@ -415,7 +425,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         setIsAuthenticated(false);
         setViewState('auth');
       }
-    });
+    }).data
+      : null;
 
     return () => {
       isSubscribed = false;
@@ -451,35 +462,23 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // File upload handler for profile picture (Direct reader to base64 data-URI)
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // File upload handler for profile picture (validates & compresses under serverless payload cap)
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setProfileErrorMsg('Please select a valid image file (PNG, JPG, SVG, WebP).');
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setProfileErrorMsg('Image size must be less than 5MB.');
-      return;
-    }
-
+    setProfileErrorMsg(null);
     setIsUploadingAvatar(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      setAvatarUrlInput(result);
-      setIsUploadingAvatar(false);
+    try {
+      const prepared = await prepareImageDataUrl(file, 900 * 1024);
+      setAvatarUrlInput(prepared);
       setProfileSuccessMsg('Profile picture loaded! Click "Save Changes" to apply.');
       setTimeout(() => setProfileSuccessMsg(null), 3000);
-    };
-    reader.onerror = () => {
+    } catch (err: any) {
+      setProfileErrorMsg(err?.message || 'Could not process image file.');
+    } finally {
       setIsUploadingAvatar(false);
-      setProfileErrorMsg('Could not read image file.');
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   // Toggle project inclusion in portfolio
@@ -517,13 +516,15 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     try {
       let targetId = activeUser?.id;
 
-      try {
-        const { data: { user: currentUserSession } } = await supabase.auth.getUser();
-        if (currentUserSession) {
-          targetId = currentUserSession.id;
+      if (supabase) {
+        try {
+          const { data: { user: currentUserSession } } = await supabase.auth.getUser();
+          if (currentUserSession) {
+            targetId = currentUserSession.id;
+          }
+        } catch {
+          // Session fallback
         }
-      } catch {
-        // Session fallback
       }
 
       const updatePayload: any = {
@@ -536,7 +537,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         portfolio_project_ids: selectedProjectIds,
       };
 
-      if (targetId) {
+      if (targetId && supabase) {
         // 1. Perform a real update against Supabase profiles table
         try {
           await supabase
@@ -613,10 +614,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
   // View A: Log Out action
   const handleLogOut = async () => {
-    try {
-      await supabase.auth.signOut();
-    } catch (err) {
-      console.warn('Supabase signOut error:', err);
+    if (supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch (err) {
+        console.warn('Supabase signOut error:', err);
+      }
     }
 
     try {
@@ -748,19 +751,21 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newUser));
 
       // Non-blocking Supabase sync
-      try {
-        await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: {
-              full_name: fullName,
-              role: assignedRole,
+      if (supabase) {
+        try {
+          await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+              data: {
+                full_name: fullName,
+                role: assignedRole,
+              },
             },
-          },
-        });
-      } catch {
-        // Non-blocking
+          });
+        } catch {
+          // Non-blocking
+        }
       }
 
       setActiveUser(newUser);
@@ -796,6 +801,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
 
     try {
+      if (!supabase) {
+        throw new Error('Supabase OAuth not configured; falling back to app SSO verification.');
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -812,7 +820,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       }
     } catch {
       try {
-        const { data: sessionData } = await supabase.auth.getSession();
+        const sessionData = supabase ? (await supabase.auth.getSession()).data : null;
         const accessToken = sessionData?.session?.access_token;
         const userEmail = authEmail.trim().toLowerCase();
 
@@ -874,12 +882,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setForgotPasswordLoading(true);
 
     try {
-      try {
-        await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/reset-password`,
-        });
-      } catch (sbErr) {
-        console.warn('Supabase reset password notice:', sbErr);
+      if (supabase) {
+        try {
+          await supabase.auth.resetPasswordForEmail(email, {
+            redirectTo: `${window.location.origin}/reset-password`,
+          });
+        } catch (sbErr) {
+          console.warn('Supabase reset password notice:', sbErr);
+        }
       }
 
       setForgotPasswordSuccess(true);
@@ -1331,7 +1341,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       ) : (
                         userJobs.map((proj) => {
                           const isSelected = selectedProjectIds.includes(proj.id);
-                          const asset = proj.assets[0];
+                          const asset = (proj.assets || [])[0];
 
                           return (
                             <div

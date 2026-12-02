@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import cookieParser from 'cookie-parser';
 import { sqlService } from './sqlService';
+import { isPostgresConfigured } from './sql';
 import { INITIAL_DATA } from './db';
 import { NIGERIAN_BANKS, resolveNigerianBankAccount } from './banks';
 import { generateMasterDownloadToken, verifyMasterDownloadToken } from './hmac';
@@ -340,14 +341,20 @@ app.get('/api', (_req, res) => {
     success: true,
     service: 'CanvrLab API',
     runtime: IS_VERCEL ? 'vercel-serverless' : 'node-server',
+    database: isPostgresConfigured() ? 'supabase-postgres' : 'sqlite',
     status: 'operational',
   });
 });
 
 app.get('/api/health', (_req, res) => {
+  const pgConfigured = isPostgresConfigured();
+  const sbConfigured = Boolean(supabase);
   res.json({
     success: true,
     status: 'ok',
+    database: pgConfigured ? 'supabase-postgres' : 'sqlite',
+    postgresConfigured: pgConfigured,
+    supabaseConfigured: sbConfigured,
     timestamp: new Date().toISOString(),
   });
 });
@@ -357,7 +364,11 @@ app.get('/api/presence', async (req, res) => {
   if (!authUser) {
     return res.json({ success: true, onlineUsers: [] });
   }
-  const safeUsers = onlineUsersProvider().map(({ email: _email, ...rest }) => rest);
+  const ownedProjects = await sqlService.getUserProjects(authUser.id);
+  const ownedIds = new Set(ownedProjects.map((p) => p.id));
+  const safeUsers = onlineUsersProvider()
+    .filter((u) => u.id === authUser.id || (u.projectId && ownedIds.has(u.projectId)))
+    .map(({ email: _email, ...rest }) => rest);
   res.json({ success: true, onlineUsers: safeUsers });
 });
 
@@ -473,6 +484,7 @@ app.patch('/api/projects/:id/stage', async (req, res) => {
     broadcastRealtimeEvent({
       type: 'project:reviewed',
       projectId: req.params.id,
+      ownerId: access.project.designer_id,
       stage,
       project: updated,
       actorName,
@@ -597,6 +609,7 @@ app.post('/api/projects/:id/assets/:assetId/pins', async (req, res) => {
     broadcastRealtimeEvent({
       type: 'pin:pushed',
       projectId: req.params.id,
+      ownerId: access.project.designer_id,
       annotation,
       project,
       actorName: cleanCreatedBy,
@@ -627,6 +640,7 @@ app.patch('/api/projects/:id/pins/:annotationId/status', async (req, res) => {
     broadcastRealtimeEvent({
       type: 'pin:status_updated',
       projectId: req.params.id,
+      ownerId: access.project.designer_id,
       annotation: ann,
       project,
       actorName: cleanResolvedBy,
@@ -690,6 +704,7 @@ app.post('/api/projects/:id/pins/:annotationId/comments', async (req, res) => {
     broadcastRealtimeEvent({
       type: 'comment:added',
       projectId: req.params.id,
+      ownerId: access.project.designer_id,
       annotationId: req.params.annotationId,
       comment,
       project,
@@ -719,6 +734,7 @@ app.delete('/api/projects/:id/pins/:annotationId', async (req, res) => {
     broadcastRealtimeEvent({
       type: 'pin:deleted',
       projectId: req.params.id,
+      ownerId: access.project.designer_id,
       project,
       message: `Pushpin removed and pins renumbered on "${project?.title || 'Project'}"`,
       timestamp: new Date().toISOString(),
@@ -758,6 +774,7 @@ app.post('/api/projects/:id/escrow/release', sensitiveRateLimiter, async (req, r
     broadcastRealtimeEvent({
       type: 'project:reviewed',
       projectId: req.params.id,
+      ownerId: access.project.designer_id,
       stage: 'approved',
       project: result.project,
       actorName: result.project.client_name || 'Commercial Client',
@@ -1323,14 +1340,21 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
 });
 
 app.get('/api/auth/supabase-config', (_req, res) => {
-  const supabaseUrl = process.env.SUPABASE_URL || 'https://bhbzhawmhroydgalcwjx.supabase.co';
+  const supabaseUrl =
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    '';
   const supabasePublishableKey =
     process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.SUPABASE_ANON_KEY ||
-    'sb_publishable_ANTtuauX_YO66XR5AGPV8A_sIhAeE2f';
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    '';
 
   res.json({
     success: true,
+    configured: Boolean(supabaseUrl && supabasePublishableKey),
     supabaseUrl,
     supabasePublishableKey,
     hasServerClient: Boolean(supabase),
@@ -1340,6 +1364,22 @@ app.get('/api/auth/supabase-config', (_req, res) => {
 
 app.get('/api/auth/supabase-health', async (_req, res) => {
   const start = Date.now();
+  const configuredUrl =
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    '';
+
+  if (!configuredUrl && !supabaseAdmin) {
+    return res.json({
+      success: true,
+      configured: false,
+      status: 'unconfigured',
+      postgresConfigured: isPostgresConfigured(),
+      latencyMs: Date.now() - start,
+    });
+  }
+
   try {
     let usersCount = null;
     let authHealthy = false;
@@ -1353,9 +1393,11 @@ app.get('/api/auth/supabase-health', async (_req, res) => {
     const latency = Date.now() - start;
     res.json({
       success: true,
+      configured: true,
       status: 'connected',
       latencyMs: latency,
-      supabaseUrl: process.env.SUPABASE_URL || 'https://bhbzhawmhroydgalcwjx.supabase.co',
+      supabaseUrl: configuredUrl,
+      postgresConfigured: isPostgresConfigured(),
       authHealthy,
       usersCount,
     });

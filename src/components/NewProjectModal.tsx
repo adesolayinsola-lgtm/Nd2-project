@@ -3,6 +3,7 @@ import { X, Plus, UploadCloud, Check } from 'lucide-react';
 import { User } from '../server/types';
 import { Theme } from '../types/theme';
 import { WhatsAppIcon } from './AppIcons';
+import { prepareImageDataUrl } from '../utils/imageUpload';
 
 interface NewProjectModalProps {
   isOpen: boolean;
@@ -86,24 +87,21 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const [uploadedImageUrl, setUploadedImageUrl] = useState<string>('');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [sendWhatsAppOnCreate, setSendWhatsAppOnCreate] = useState(true);
 
   if (!isOpen) return null;
   const isDark = theme === 'dark';
 
-  const handleFileUpload = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload an image file (PNG, JPG, SVG, WebP)');
-      return;
+  const handleFileUpload = async (file: File) => {
+    setUploadError(null);
+    try {
+      const prepared = await prepareImageDataUrl(file);
+      setUploadedImageUrl(prepared);
+      setUploadedFileName(file.name);
+    } catch (err: any) {
+      setUploadError(err?.message || 'Unable to process design file.');
     }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      if (e.target?.result) {
-        setUploadedImageUrl(e.target.result as string);
-        setUploadedFileName(file.name);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -512,6 +510,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                 </p>
               </label>
             </div>
+            {uploadError && (
+              <p className="mt-1.5 text-xs font-medium text-rose-500">{uploadError}</p>
+            )}
           </div>
 
           {/* Quick Preset: Lumina Brand Identity */}

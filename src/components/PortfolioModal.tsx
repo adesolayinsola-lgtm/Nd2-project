@@ -56,7 +56,7 @@ export const PortfolioModal: React.FC<PortfolioModalProps> = ({
         <div className="p-6 overflow-y-auto space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {projects.map((proj) => {
-              const activeAsset = proj.assets[0];
+              const activeAsset = (proj.assets || []).find((a) => a.is_active) || (proj.assets || [])[0];
               const isApproved = proj.approval_stage === 'approved';
 
               return (

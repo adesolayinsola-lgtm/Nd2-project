@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
   return {
@@ -11,19 +11,27 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(
-        process.env.SUPABASE_URL || 'https://bhbzhawmhroydgalcwjx.supabase.co'
+        process.env.VITE_SUPABASE_URL ||
+          process.env.SUPABASE_URL ||
+          process.env.NEXT_PUBLIC_SUPABASE_URL ||
+          ''
       ),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(
-        process.env.SUPABASE_PUBLISHABLE_KEY ||
+        process.env.VITE_SUPABASE_ANON_KEY ||
+          process.env.SUPABASE_PUBLISHABLE_KEY ||
           process.env.SUPABASE_ANON_KEY ||
-          'sb_publishable_ANTtuauX_YO66XR5AGPV8A_sIhAeE2f'
+          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+          ''
       ),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(
-        process.env.SUPABASE_PUBLISHABLE_KEY ||
+        process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+          process.env.SUPABASE_PUBLISHABLE_KEY ||
           process.env.SUPABASE_ANON_KEY ||
-          'sb_publishable_ANTtuauX_YO66XR5AGPV8A_sIhAeE2f'
+          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+          ''
       ),
     },
     build: {

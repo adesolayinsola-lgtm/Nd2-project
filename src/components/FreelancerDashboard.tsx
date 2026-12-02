@@ -96,14 +96,14 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
   const totalEscrowLockedNaira = projects.reduce((acc, p) => acc + p.escrow_amount, 0);
 
   const totalOpenPins = projects.reduce((acc, p) => {
-    const active = p.assets.find((a) => a.is_active) || p.assets[0];
-    if (!active) return acc;
+    const active = (p.assets || []).find((a) => a.is_active) || (p.assets || [])[0];
+    if (!active || !Array.isArray(active.annotations)) return acc;
     return acc + active.annotations.filter((pin) => !pin.is_resolved).length;
   }, 0);
 
   const totalResolvedPins = projects.reduce((acc, p) => {
-    const active = p.assets.find((a) => a.is_active) || p.assets[0];
-    if (!active) return acc;
+    const active = (p.assets || []).find((a) => a.is_active) || (p.assets || [])[0];
+    if (!active || !Array.isArray(active.annotations)) return acc;
     return acc + active.annotations.filter((pin) => pin.is_resolved).length;
   }, 0);
 
@@ -638,7 +638,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
             {filteredProjects.map((project) => {
               const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
               const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
-              const resolvedPins = activeAsset ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
+              const resolvedPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
 
               return (
                 <div
@@ -822,7 +822,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
             {filteredProjects.map((project, idx) => {
               const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
               const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
-              const resolvedPins = activeAsset ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
+              const resolvedPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
               // Varied heights for visual collage rhythm
               const heightClass = idx % 3 === 0 ? 'h-72 sm:h-80' : idx % 3 === 1 ? 'h-60 sm:h-64' : 'h-64 sm:h-72';
 

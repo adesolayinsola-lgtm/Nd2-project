@@ -1,9 +1,31 @@
+/**
+ * @file src/server/sql.ts
+ * @description Dual-engine database connector for CanvrLab.
+ * Uses Supabase PostgreSQL (`DATABASE_URL`) in production/Vercel for permanent
+ * multi-user persistence, and automatically falls back to local `sql.js` SQLite
+ * when no remote Postgres connection string is configured.
+ *
+ * @author Otuyelu Adeyiyinsola Israel (Sholar) <@sholar>
+ * Engineered with precision in Lagos, NG.
+ * All rights reserved © CanvrLab.
+ */
+
 import initSqlJs from 'sql.js';
 import type { Database as SqlJsDatabase } from 'sql.js';
+import { Pool } from 'pg';
 import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
+
+export interface DbClient {
+  engine: 'postgres' | 'sqlite';
+  query<T = Record<string, any>>(sql: string, params?: any[]): Promise<T[]>;
+  queryOne<T = Record<string, any>>(sql: string, params?: any[]): Promise<T | null>;
+  execute(sql: string, params?: any[]): Promise<void>;
+  executeDdl(ddlSql: string): Promise<void>;
+  save(): void;
+}
 
 function resolveServerDir(): string {
   try {
@@ -195,6 +217,101 @@ CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status);
 CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at DESC);
 `;
 
+function sanitizePgConnectionString(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    // Strip sslmode / pgbouncer flags injected by Vercel Marketplace integrations
+    // so our explicit Pool `ssl` config works cleanly with Supabase's pooler certs.
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('pgbouncer');
+    parsed.searchParams.delete('supa');
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function resolvePostgresConnectionString(): string | null {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.SUPABASE_DB_URL,
+    process.env.POSTGRES_URL_NON_POOLING,
+  ];
+  for (const raw of candidates) {
+    const val = (raw || '').trim();
+    if (!val) continue;
+    if (!val.startsWith('postgres://') && !val.startsWith('postgresql://')) continue;
+    if (
+      val.includes('your-supabase-project') ||
+      val.includes('[YOUR-PASSWORD]') ||
+      val.includes('db.your-')
+    ) {
+      console.warn('[DB] Placeholder DATABASE_URL detected; falling back to local SQLite.');
+      continue;
+    }
+    return sanitizePgConnectionString(val);
+  }
+  return null;
+}
+
+export function isPostgresConfigured(): boolean {
+  return Boolean(resolvePostgresConnectionString());
+}
+
+/**
+ * Converts `?` positional placeholders outside string literals/identifiers into `$1, $2, ...` for PostgreSQL.
+ */
+function convertPlaceholdersToPg(sql: string): string {
+  let out = '';
+  let paramIdx = 1;
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'" && !inDouble) {
+      out += ch;
+      if (inSingle && sql[i + 1] === "'") {
+        out += "'";
+        i++;
+      } else {
+        inSingle = !inSingle;
+      }
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      out += ch;
+      continue;
+    }
+    if (ch === '?' && !inSingle && !inDouble) {
+      out += `$${paramIdx++}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function normalizePgRow<T = Record<string, any>>(row: Record<string, any>): T {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(row)) {
+    out[k] = v instanceof Date ? v.toISOString() : v;
+  }
+  return out as T;
+}
+
+function normalizeSqliteParams(params: any[] = []): any[] {
+  return params.map((p) => {
+    if (p === undefined) return null;
+    if (typeof p === 'boolean') return p ? 1 : 0;
+    if (p instanceof Date) return p.toISOString();
+    return p;
+  });
+}
+
 function loadSqlWasmBinary(): ArrayBuffer | undefined {
   const candidates = [
     path.resolve(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
@@ -251,7 +368,6 @@ async function initSqlJsEngine() {
     }
   }
 
-  // Fallback 1: Pure-JS asm build (zero .wasm file needed in Vercel Serverless bundles)
   try {
     const reqUrl = typeof import.meta !== 'undefined' && import.meta.url ? import.meta.url : undefined;
     if (reqUrl) {
@@ -280,60 +396,166 @@ async function initSqlJsEngine() {
 }
 
 let sqlDbInstance: SqlJsDatabase | null = null;
-let sqlDbInitPromise: Promise<SqlJsDatabase> | null = null;
+let pgPoolInstance: Pool | null = null;
+let dbClientInstance: DbClient | null = null;
+let dbClientInitPromise: Promise<DbClient> | null = null;
 
-export async function getSqlDb(): Promise<SqlJsDatabase> {
-  if (sqlDbInstance) return sqlDbInstance;
-  if (sqlDbInitPromise) return sqlDbInitPromise;
+async function initPostgresClient(connectionString: string): Promise<DbClient> {
+  const isLocal =
+    connectionString.includes('localhost') ||
+    connectionString.includes('127.0.0.1');
 
-  sqlDbInitPromise = (async (): Promise<SqlJsDatabase> => {
-    const SQL = await initSqlJsEngine();
+  const pool = new Pool({
+    connectionString,
+    ssl: isLocal ? false : { rejectUnauthorized: false },
+    max: IS_VERCEL ? 3 : 10,
+    idleTimeoutMillis: 20000,
+    connectionTimeoutMillis: 10000,
+  });
 
-    const dir = path.dirname(RUNTIME_SQLITE_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+  pgPoolInstance = pool;
 
-    let db: SqlJsDatabase | null = null;
-    if (fs.existsSync(RUNTIME_SQLITE_FILE)) {
+  const client: DbClient = {
+    engine: 'postgres',
+    async query<T = Record<string, any>>(sql: string, params: any[] = []): Promise<T[]> {
+      const pgSql = convertPlaceholdersToPg(sql);
+      const res = await pool.query(pgSql, params);
+      return res.rows.map((r) => normalizePgRow<T>(r));
+    },
+    async queryOne<T = Record<string, any>>(sql: string, params: any[] = []): Promise<T | null> {
+      const rows = await this.query<T>(sql, params);
+      return rows[0] || null;
+    },
+    async execute(sql: string, params: any[] = []): Promise<void> {
+      const pgSql = convertPlaceholdersToPg(sql);
+      await pool.query(pgSql, params);
+    },
+    async executeDdl(ddlSql: string): Promise<void> {
       try {
-        const fileBuffer = fs.readFileSync(RUNTIME_SQLITE_FILE);
-        db = new SQL.Database(fileBuffer);
-      } catch (e) {
-        console.warn('[SQL] Corrupt runtime database file, re-initializing:', e);
+        await pool.query(ddlSql);
+      } catch (err: any) {
+        // Ignore harmless concurrent CREATE TABLE IF NOT EXISTS race on pg_type
+        if (err?.code === '23505' || err?.code === '42P07') {
+          return;
+        }
+        throw err;
       }
-    }
+    },
+    save() {
+      // PostgreSQL commits queries durably; no disk snapshot needed
+    },
+  };
 
-    if (!db && IS_VERCEL) {
-      for (const seedPath of SEED_SQLITE_CANDIDATES) {
-        if (fs.existsSync(seedPath)) {
-          try {
-            const seedBuffer = fs.readFileSync(seedPath);
-            db = new SQL.Database(seedBuffer);
-            break;
-          } catch (e) {
-            console.warn('[SQL] Failed to read bundled seed SQLite:', e);
-          }
+  const schemaSql = loadSchemaSql();
+  await client.executeDdl(schemaSql);
+  console.log('[CanvrLab Database] Connected to Supabase PostgreSQL.');
+  return client;
+}
+
+async function initSqliteClient(): Promise<DbClient> {
+  const SQL = await initSqlJsEngine();
+
+  const dir = path.dirname(RUNTIME_SQLITE_FILE);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  let db: SqlJsDatabase | null = null;
+  if (fs.existsSync(RUNTIME_SQLITE_FILE)) {
+    try {
+      const fileBuffer = fs.readFileSync(RUNTIME_SQLITE_FILE);
+      db = new SQL.Database(fileBuffer);
+    } catch (e) {
+      console.warn('[SQL] Corrupt runtime database file, re-initializing:', e);
+    }
+  }
+
+  if (!db && IS_VERCEL) {
+    for (const seedPath of SEED_SQLITE_CANDIDATES) {
+      if (fs.existsSync(seedPath)) {
+        try {
+          const seedBuffer = fs.readFileSync(seedPath);
+          db = new SQL.Database(seedBuffer);
+          break;
+        } catch (e) {
+          console.warn('[SQL] Failed to read bundled seed SQLite:', e);
         }
       }
     }
+  }
 
-    const finalDb: SqlJsDatabase = db ?? new SQL.Database();
+  const finalDb: SqlJsDatabase = db ?? new SQL.Database();
+  const schemaSql = loadSchemaSql();
+  finalDb.run('PRAGMA foreign_keys = ON;');
+  finalDb.run(schemaSql);
+  sqlDbInstance = finalDb;
 
-    const schemaSql = loadSchemaSql();
-    finalDb.run('PRAGMA foreign_keys = ON;');
-    finalDb.run(schemaSql);
-    sqlDbInstance = finalDb;
+  const client: DbClient = {
+    engine: 'sqlite',
+    async query<T = Record<string, any>>(sql: string, params: any[] = []): Promise<T[]> {
+      const stmt = finalDb.prepare(sql);
+      const bound = normalizeSqliteParams(params);
+      if (bound.length > 0) stmt.bind(bound);
+      const rows: T[] = [];
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject() as T);
+      }
+      stmt.free();
+      return rows;
+    },
+    async queryOne<T = Record<string, any>>(sql: string, params: any[] = []): Promise<T | null> {
+      const stmt = finalDb.prepare(sql);
+      const bound = normalizeSqliteParams(params);
+      if (bound.length > 0) stmt.bind(bound);
+      let row: T | null = null;
+      if (stmt.step()) {
+        row = stmt.getAsObject() as T;
+      }
+      stmt.free();
+      return row;
+    },
+    async execute(sql: string, params: any[] = []): Promise<void> {
+      finalDb.run(sql, normalizeSqliteParams(params));
+    },
+    async executeDdl(ddlSql: string): Promise<void> {
+      finalDb.run(ddlSql);
+    },
+    save() {
+      saveSqlDb();
+    },
+  };
 
-    return finalDb;
+  return client;
+}
+
+export async function getDbClient(): Promise<DbClient> {
+  if (dbClientInstance) return dbClientInstance;
+  if (dbClientInitPromise) return dbClientInitPromise;
+
+  dbClientInitPromise = (async (): Promise<DbClient> => {
+    const pgUrl = resolvePostgresConnectionString();
+    if (pgUrl) {
+      dbClientInstance = await initPostgresClient(pgUrl);
+    } else {
+      dbClientInstance = await initSqliteClient();
+    }
+    return dbClientInstance;
   })();
 
   try {
-    return await sqlDbInitPromise;
+    return await dbClientInitPromise;
   } catch (err) {
-    sqlDbInitPromise = null;
+    dbClientInitPromise = null;
     throw err;
   }
+}
+
+export async function getSqlDb(): Promise<SqlJsDatabase> {
+  const client = await getDbClient();
+  if (client.engine !== 'sqlite' || !sqlDbInstance) {
+    throw new Error('Raw SQLite instance requested while PostgreSQL engine is active.');
+  }
+  return sqlDbInstance;
 }
 
 export function saveSqlDb() {
@@ -349,4 +571,13 @@ export function saveSqlDb() {
   } catch (err) {
     console.error('[SQL] Failed to write database to disk:', err);
   }
+}
+
+export async function closeDbConnections(): Promise<void> {
+  if (pgPoolInstance) {
+    await pgPoolInstance.end();
+    pgPoolInstance = null;
+  }
+  dbClientInstance = null;
+  dbClientInitPromise = null;
 }

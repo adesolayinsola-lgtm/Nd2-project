@@ -23,16 +23,25 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
   const [liveMetrics, setLiveMetrics] = useState<any>(null);
 
   useEffect(() => {
+    let active = true;
     async function loadLiveMetrics() {
+      if (projects.length === 0) {
+        if (active) setLiveMetrics(null);
+        return;
+      }
       try {
         const m = await api.getMetrics();
-        if (m) setLiveMetrics(m);
+        if (active) setLiveMetrics(m || null);
       } catch (err) {
         console.warn('Could not load live SQL metrics:', err);
+        if (active) setLiveMetrics(null);
       }
     }
     loadLiveMetrics();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [projects]);
 
   // Aggregated Business & Technical Analytics
   const totalProjects = liveMetrics ? liveMetrics.totalProjects : projects.length;
@@ -46,8 +55,9 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
   const averageProjectValueNaira = totalProjects > 0 ? Math.round(totalRevenueNaira / totalProjects) : 0;
 
   // Pushpins & Revisions Technical Metrics
-  const totalPushpins = liveMetrics ? liveMetrics.totalPins : projects.flatMap(p => p.assets.flatMap(a => a.annotations)).length;
-  const resolvedPushpins = liveMetrics ? liveMetrics.resolvedPins : projects.flatMap(p => p.assets.flatMap(a => a.annotations)).filter(a => a.is_resolved).length;
+  const allProjectAnnotations = projects.flatMap(p => (p.assets || []).flatMap(a => a.annotations || []));
+  const totalPushpins = liveMetrics ? liveMetrics.totalPins : allProjectAnnotations.length;
+  const resolvedPushpins = liveMetrics ? liveMetrics.resolvedPins : allProjectAnnotations.filter(a => a.is_resolved).length;
   const openPushpins = liveMetrics ? liveMetrics.openPins : totalPushpins - resolvedPushpins;
   const resolutionRatePercent = liveMetrics ? liveMetrics.resolutionRate : (totalPushpins > 0 ? Math.round((resolvedPushpins / totalPushpins) * 100) : 100);
 
@@ -362,9 +372,9 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
               </thead>
               <tbody className="divide-y divide-stone-200 dark:divide-stone-800">
                 {projects.map((proj) => {
-                  const activeAsset = proj.assets.find(a => a.is_active) || proj.assets[0];
-                  const openPins = activeAsset ? activeAsset.annotations.filter(p => !p.is_resolved).length : 0;
-                  const totalPins = activeAsset ? activeAsset.annotations.length : 0;
+                  const activeAsset = (proj.assets || []).find(a => a.is_active) || (proj.assets || [])[0];
+                  const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter(p => !p.is_resolved).length : 0;
+                  const totalPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.length : 0;
 
                   return (
                     <tr 

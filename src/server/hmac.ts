@@ -1,10 +1,18 @@
 import crypto from 'crypto';
 
-// Use environment variable HMAC secret or a deterministic fallback across serverless invocations
+// Use explicit HMAC/session secret, derive from server-only DB/Supabase secret across serverless invocations, or fall back to an ephemeral random secret.
+const EPHEMERAL_HMAC_FALLBACK = crypto.randomBytes(32).toString('hex');
+const SERVER_SEED =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.POSTGRES_URL ||
+  process.env.DATABASE_URL;
 const HMAC_SECRET =
   process.env.HMAC_SECRET ||
   process.env.SESSION_SECRET ||
-  crypto.createHash('sha256').update(`canvrlab-hmac:${process.env.SUPABASE_URL || 'local-dev'}`).digest('hex');
+  (SERVER_SEED
+    ? crypto.createHash('sha256').update(`canvrlab-hmac:${SERVER_SEED}`).digest('hex')
+    : EPHEMERAL_HMAC_FALLBACK);
 
 export interface SignedDownloadToken {
   assetId: string;

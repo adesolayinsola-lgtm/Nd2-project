@@ -397,41 +397,54 @@ export default function App() {
 
     init();
 
-    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (localStorage.getItem('canvrlab_logged_out') === 'true') return;
-      if (session?.user && event === 'USER_UPDATED') {
-        const u = session.user;
-        const name = u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split('@')[0] || 'User';
-        const role: Role = u.user_metadata?.role || 'designer';
-        const updatedUser: User = {
-          id: u.id,
-          name,
-          email: u.email || '',
-          role,
-          company: u.user_metadata?.company,
-          avatar_url: u.user_metadata?.avatar_url,
-        };
-        if (role === 'designer') {
-          setDesignerUser(updatedUser);
-          setCurrentRole('designer');
-        } else {
-          setClientUser(updatedUser);
-          setCurrentRole('client');
-        }
-      }
-    });
+    const authSub = supabase
+      ? supabase.auth.onAuthStateChange((event, session) => {
+          if (localStorage.getItem('canvrlab_logged_out') === 'true') return;
+          if (session?.user && event === 'USER_UPDATED') {
+            const u = session.user;
+            const name = u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split('@')[0] || 'User';
+            const role: Role = u.user_metadata?.role || 'designer';
+            const updatedUser: User = {
+              id: u.id,
+              name,
+              email: u.email || '',
+              role,
+              company: u.user_metadata?.company,
+              avatar_url: u.user_metadata?.avatar_url,
+            };
+            if (role === 'designer') {
+              setDesignerUser(updatedUser);
+              setCurrentRole('designer');
+            } else {
+              setClientUser(updatedUser);
+              setCurrentRole('client');
+            }
+          }
+        }).data
+      : null;
 
     return () => {
       authSub?.subscription.unsubscribe();
     };
   }, []);
 
+  const activeAuthenticatedUser =
+    isLoggedOut || localStorage.getItem('canvrlab_logged_out') === 'true'
+      ? null
+      : currentRole === 'designer'
+      ? designerUser
+      : clientUser;
+
+  const activeUserRef = useRef<User | null>(activeAuthenticatedUser);
+  useEffect(() => {
+    activeUserRef.current = activeAuthenticatedUser;
+  }, [activeAuthenticatedUser]);
+
   // Synchronize active user & project with realtime client
   useEffect(() => {
-    const user = currentRole === 'designer' ? designerUser : clientUser;
-    realtime.setUser(user);
+    realtime.setUser(activeAuthenticatedUser);
     realtime.setProject(activeProjectId);
-  }, [currentRole, designerUser, clientUser, activeProjectId]);
+  }, [activeAuthenticatedUser, activeProjectId]);
 
   // Subscribe to real-time events across the entire application
   useEffect(() => {
@@ -441,6 +454,14 @@ export default function App() {
       }
 
       if (event.type === 'notification' && event.message) {
+        const currentUid = activeUserRef.current?.id;
+        const belongsToWorkspace =
+          (event.projectId && projectsRef.current.some((p) => p.id === event.projectId)) ||
+          (event.user?.id && currentUid && event.user.id === currentUid) ||
+          (event.ownerId && currentUid && event.ownerId === currentUid);
+
+        if (!belongsToWorkspace) return;
+
         showToast(event.message, 'info');
         setLiveActivityFeed((prev) => [
           {
@@ -450,6 +471,7 @@ export default function App() {
             message: event.message || '',
             timestamp: 'Just now',
             actorName: event.user?.name,
+            projectId: event.projectId,
           },
           ...prev.slice(0, 24),
         ]);
@@ -737,11 +759,39 @@ export default function App() {
     }
   };
 
+  const openProjectCanvas = useCallback(
+    async (projectId: string, roleOverride?: Role) => {
+      if (!projectId) return;
+      setSandboxProject(null);
+      if (roleOverride) {
+        setCurrentRole(roleOverride);
+      }
+      setCurrentView('dashboard');
+      setActiveProjectId(projectId);
+
+      try {
+        const freshProject = await api.getProject(projectId);
+        if (freshProject?.id) {
+          setProjects((prev) => {
+            const exists = prev.some((p) => p.id === freshProject.id);
+            return exists
+              ? prev.map((p) => (p.id === freshProject.id ? freshProject : p))
+              : [freshProject, ...prev];
+          });
+        }
+      } catch (err: any) {
+        if (!projectsRef.current.some((p) => p.id === projectId)) {
+          setActiveProjectId(null);
+          showToast(err?.message || 'Unable to open proofing canvas for this project.', 'warn');
+        }
+      }
+    },
+    [showToast]
+  );
+
   const handleExploreCanvas = () => {
     if (!isLoggedOut && currentUser && projects.length > 0) {
-      setSandboxProject(null);
-      setActiveProjectId(projects[0].id);
-      setCurrentView('dashboard');
+      openProjectCanvas(projects[0].id);
       showToast(`Entered live proofing canvas for "${projects[0].title}"`, 'info');
       return;
     }
@@ -1127,7 +1177,7 @@ export default function App() {
       )}
 
       {/* Main Top Header with CanvrLab branding & navigation tabs (Hidden in Canvas View) */}
-      {!activeProjectId && (
+      {!activeProject && (
         <Header
           currentUser={currentUser}
           currentRole={currentRole}
@@ -1139,13 +1189,13 @@ export default function App() {
           onOpenHelp={() => setIsHelpModalOpen(true)}
           projects={projects}
           activeProject={activeProject}
-          onSelectProject={(id) => setActiveProjectId(id)}
+          onSelectProject={(id) => openProjectCanvas(id)}
           onGoToDashboard={() => handleNavigate('dashboard')}
           onNavigate={handleNavigate}
           activeView={currentView}
           onResetDemo={handleResetDemo}
           onNewProject={handleOpenNewProject}
-          isInCanvasView={!!activeProjectId}
+          isInCanvasView={!!activeProject}
           theme={theme}
           onToggleTheme={toggleTheme}
         />
@@ -1224,9 +1274,7 @@ export default function App() {
           <PortfolioPage
             projects={projects}
             currentUser={currentUser}
-            onOpenProject={(id: string) => {
-              setActiveProjectId(id);
-            }}
+            onOpenProject={(id: string) => openProjectCanvas(id)}
             onGoToDashboard={() => handleNavigate('dashboard')}
             onNewProject={handleOpenNewProject}
             onOpenProfileSettings={() => setIsProfileModalOpen(true)}
@@ -1238,7 +1286,7 @@ export default function App() {
             projects={projects}
             theme={theme}
             onGoToDashboard={() => handleNavigate('dashboard')}
-            onOpenProject={(id: string) => setActiveProjectId(id)}
+            onOpenProject={(id: string) => openProjectCanvas(id)}
           />
         ) : currentView === 'about' ? (
           /* About & Protocol Architecture Page */
@@ -1303,10 +1351,10 @@ export default function App() {
               projects={projects}
               currentUser={designerUser}
               theme={theme}
-              onOpenProject={(id: string) => setActiveProjectId(id)}
+              onOpenProject={(id: string) => openProjectCanvas(id)}
               onOpenAsClient={(id: string) => {
-                setActiveProjectId(id);
-                handleRoleChange('client');
+                openProjectCanvas(id, 'client');
+                showToast('Switched to Client Review Mode', 'info');
               }}
               onNewProject={handleOpenNewProject}
               onViewEscrowLedger={(proj) => setAuditProject(proj)}
@@ -1373,7 +1421,7 @@ export default function App() {
                     return (
                       <div
                         key={proj.id}
-                        onClick={() => setActiveProjectId(proj.id)}
+                        onClick={() => openProjectCanvas(proj.id)}
                         className={`rounded-3xl border p-5 cursor-pointer transition-all hover:scale-[1.01] shadow-sm flex flex-col justify-between group ${
                           isDark
                             ? 'bg-[#140f0a] border-stone-800 hover:shadow-stone-900/40'
@@ -1550,9 +1598,7 @@ export default function App() {
         isOpen={isPortfolioModalOpen}
         onClose={() => setIsPortfolioModalOpen(false)}
         projects={projects}
-        onSelectProject={(id) => {
-          setActiveProjectId(id);
-        }}
+        onSelectProject={(id) => openProjectCanvas(id)}
         theme={theme}
       />
 
