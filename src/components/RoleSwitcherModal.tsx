@@ -26,9 +26,9 @@ const DEFAULT_DESIGNER: User = {
 
 const DEFAULT_CLIENT: User = {
   id: 'client-1',
-  name: 'Tunde Balogun',
-  email: 'tunde.b@kudatech.ng',
-  company: 'Sterling & Partners',
+  name: 'Tunde Ednut',
+  email: 'tunde@ednutmedia.ng',
+  company: 'Okoro Ventures & Media',
   role: 'client',
   avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
 };

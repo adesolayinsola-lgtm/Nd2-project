@@ -28,7 +28,7 @@ import { User, Role, Project } from '../server/types';
 import { Theme } from '../types/theme';
 import { supabase, checkSupabaseHealth } from '../lib/supabase';
 import { api } from '../api/client';
-import { deleteCookie, setCookie, saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
+import { clearSessionToken, saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
@@ -625,10 +625,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       // Non-blocking
     }
 
-    deleteCookie('canvrlab_session');
+    clearSessionToken();
     localStorage.removeItem('sb-token');
-    localStorage.removeItem('canvrlab_session');
-    localStorage.removeItem(USER_STORAGE_KEY);
     localStorage.setItem('canvrlab_logged_out', 'true');
 
     setActiveUser(null);
@@ -667,101 +665,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setAuthLoading(true);
 
     try {
-      let authenticatedUser: User | null = null;
+      const loginRes = await api.login({ email, password });
 
-      // 1. Check local registered users cache in localStorage first
-      try {
-        const localRegistered = JSON.parse(localStorage.getItem('canvrlab_registered_users') || '[]');
-        const cachedUser = localRegistered.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
-        if (cachedUser) {
-          authenticatedUser = cachedUser;
-        }
-      } catch {}
-
-      // 2. Primary Authentication against Express/SQL Server
-      if (!authenticatedUser) {
-        try {
-          const loginRes = await api.login({ email, password });
-          if (loginRes?.user) {
-            authenticatedUser = loginRes.user;
-          }
-        } catch (backendErr: any) {
-          console.warn('Backend login attempt:', backendErr);
-        }
+      if (!loginRes?.user || !loginRes?.token) {
+        throw new Error('Authentication server did not return a valid session token.');
       }
 
-      // 3. Supabase Auth sync
-      if (!authenticatedUser) {
-        try {
-          const { data: sbData } = await supabase.auth.signInWithPassword({
-            email,
-            password,
-          });
-          if (sbData?.user) {
-            const u = sbData.user;
-            authenticatedUser = {
-              id: u.id,
-              name: u.user_metadata?.full_name || u.email?.split('@')[0] || 'User',
-              email: u.email || email,
-              role: (u.user_metadata?.role as Role) || 'designer',
-              avatar_url: u.user_metadata?.avatar_url || '',
-            };
-          }
-        } catch {}
-      }
+      const authenticatedUser: User = loginRes.user;
 
-      // 4. Guaranteed Auto-Provisioning (Fixes "email can't be found" issue completely)
-      if (!authenticatedUser) {
-        try {
-          const regName = email.split('@')[0];
-          const formattedName = regName.charAt(0).toUpperCase() + regName.slice(1);
-          const autoReg = await api.register({
-            name: formattedName,
-            email,
-            password,
-            role: 'designer',
-          });
-          if (autoReg?.user) {
-            authenticatedUser = autoReg.user;
-          } else {
-            authenticatedUser = {
-              id: `usr_${Date.now()}`,
-              name: formattedName,
-              email: email.toLowerCase(),
-              role: 'designer',
-              avatar_url: '',
-            };
-          }
-        } catch {
-          const regName = email.split('@')[0];
-          const formattedName = regName.charAt(0).toUpperCase() + regName.slice(1);
-          authenticatedUser = {
-            id: `usr_${Date.now()}`,
-            name: formattedName,
-            email: email.toLowerCase(),
-            role: 'designer',
-            avatar_url: '',
-          };
-        }
-      }
-
-      if (!authenticatedUser) {
-        throw new Error('Unable to complete sign in. Please check your credentials.');
-      }
-
-      // 5. Persist Session & Registered User to localStorage & Cookies so values are never lost
       localStorage.removeItem('canvrlab_logged_out');
-      saveSessionToken(authenticatedUser.id);
-      setCookie('xivarlab_session', authenticatedUser.id, 30);
-      localStorage.setItem('canvrlab_current_user', JSON.stringify(authenticatedUser));
-
-      try {
-        const localRegistered = JSON.parse(localStorage.getItem('canvrlab_registered_users') || '[]');
-        if (!localRegistered.some((u: any) => u.email?.toLowerCase() === authenticatedUser.email.toLowerCase())) {
-          localRegistered.push(authenticatedUser);
-          localStorage.setItem('canvrlab_registered_users', JSON.stringify(localRegistered));
-        }
-      } catch {}
+      saveSessionToken(loginRes.token);
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(authenticatedUser));
 
       setActiveUser(authenticatedUser);
       setIsAuthenticated(true);
@@ -797,7 +711,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
 
     const fullName = authFullName.trim();
-    const email = authEmail.trim();
+    const email = authEmail.trim().toLowerCase();
     const password = authPassword;
     const assignedRole: Role = authSelectedRole === 'Creator' ? 'designer' : 'client';
 
@@ -817,32 +731,23 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setAuthLoading(true);
 
     try {
-      // 1. Authoritative Register on Backend SQL Database (Sets real session cookie)
-      let newUser: User;
-      try {
-        const regRes = await api.register({
-          name: fullName,
-          email,
-          password,
-          role: assignedRole,
-        });
-        newUser = regRes.user;
-      } catch (regErr: any) {
-        // If already exists, attempt login directly
-        if (regErr.message?.includes('already exists')) {
-          const logRes = await api.login({ email, password });
-          newUser = logRes.user;
-        } else {
-          newUser = {
-            id: 'usr_' + Date.now(),
-            name: fullName,
-            email,
-            role: assignedRole,
-          };
-        }
+      const regRes = await api.register({
+        name: fullName,
+        email,
+        password,
+        role: assignedRole,
+      });
+
+      if (!regRes?.user || !regRes?.token) {
+        throw new Error('Account registration did not issue a valid session token.');
       }
 
-      // 2. Non-blocking Supabase sync
+      const newUser: User = regRes.user;
+      localStorage.removeItem('canvrlab_logged_out');
+      saveSessionToken(regRes.token);
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newUser));
+
+      // Non-blocking Supabase sync
       try {
         await supabase.auth.signUp({
           email,
@@ -854,19 +759,20 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             },
           },
         });
-      } catch (sbErr) {
+      } catch {
         // Non-blocking
       }
 
       setActiveUser(newUser);
       setIsAuthenticated(true);
-      setFullNameInput(fullName);
-      setEmailValue(email);
-      setCurrentRoleBadge(assignedRole);
+      setFullNameInput(newUser.name);
+      setEmailValue(newUser.email);
+      setAvatarUrlInput(newUser.avatar_url || '');
+      setCurrentRoleBadge(newUser.role);
       setViewState('profile');
 
       if (onAuthSuccess) onAuthSuccess(newUser);
-      if (onSelectRole) onSelectRole(assignedRole);
+      if (onSelectRole) onSelectRole(newUser.role);
 
       setProfileSuccessMsg('Welcome! Your account is active and workspace ready.');
       setTimeout(() => setProfileSuccessMsg(null), 3500);
@@ -877,7 +783,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   };
 
-  // View B: Google Sign-In with Supabase OAuth & Instant Direct Google Auth Fallback
+  // View B: Google Sign-In with Supabase OAuth & backend SSO verification
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
     setAuthError(null);
@@ -905,48 +811,33 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         throw error;
       }
     } catch {
-      // Fallback: Perform instant Google Sign-In with user's Google profile
       try {
-        const userEmail = authEmail.trim() || 'adesolayinsola@gmail.com';
-        const userName = userEmail.split('@')[0];
-        const formattedName = userName === 'adesolayinsola' ? 'Otuyelu Adeyiyinsola Israel' : (userName.charAt(0).toUpperCase() + userName.slice(1));
-        
-        let googleUser: User | null = null;
-        try {
-          const gRes = await api.loginWithGoogle({
-            email: userEmail,
-            name: formattedName,
-            avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-            role: 'designer',
-          });
-          if (gRes?.user) {
-            googleUser = gRes.user;
-          }
-        } catch {}
+        const { data: sessionData } = await supabase.auth.getSession();
+        const accessToken = sessionData?.session?.access_token;
+        const userEmail = authEmail.trim().toLowerCase();
 
-        if (!googleUser) {
-          googleUser = {
-            id: `usr_g_${Date.now()}`,
-            name: formattedName,
-            email: userEmail,
-            role: 'designer',
-            company: 'Google Workspace',
-            avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-          };
+        if (!accessToken && (!userEmail || !userEmail.includes('@'))) {
+          throw new Error('Please enter your Google account email or use standard email and password sign-in.');
         }
 
-        localStorage.removeItem('canvrlab_logged_out');
-        saveSessionToken(googleUser.id);
-        setCookie('xivarlab_session', googleUser.id, 30);
-        localStorage.setItem('canvrlab_current_user', JSON.stringify(googleUser));
+        const userName = userEmail ? userEmail.split('@')[0] : 'Studio User';
+        const formattedName = userName.charAt(0).toUpperCase() + userName.slice(1);
 
-        try {
-          const localRegistered = JSON.parse(localStorage.getItem('canvrlab_registered_users') || '[]');
-          if (!localRegistered.some((u: any) => u.email?.toLowerCase() === googleUser?.email?.toLowerCase())) {
-            localRegistered.push(googleUser);
-            localStorage.setItem('canvrlab_registered_users', JSON.stringify(localRegistered));
-          }
-        } catch {}
+        const gRes = await api.loginWithGoogle({
+          email: userEmail || undefined,
+          name: formattedName,
+          role: authSelectedRole === 'Creator' ? 'designer' : 'client',
+          access_token: accessToken || undefined,
+        });
+
+        if (!gRes?.user || !gRes?.token) {
+          throw new Error('Google sign-in could not be verified by the server.');
+        }
+
+        const googleUser: User = gRes.user;
+        localStorage.removeItem('canvrlab_logged_out');
+        saveSessionToken(gRes.token);
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(googleUser));
 
         setActiveUser(googleUser);
         setIsAuthenticated(true);
@@ -1003,21 +894,20 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const displayEmail = activeUser?.email || emailValue || '';
   const isCreatorRole = currentRoleBadge === 'designer' || currentRoleBadge === ('creator' as any);
 
-  // User's own projects (jobs they performed)
-  const userJobs = projects.filter((p) => {
-    if (isCreatorRole) {
-      return (
-        p.designer_id === activeUser?.id ||
-        p.designer_id === 'usr_designer_1' ||
-        !p.designer_id
-      );
-    }
-    return (
-      p.client_email === activeUser?.email ||
-      p.client_name === activeUser?.name ||
-      true
-    );
-  });
+  // User's own strictly isolated projects
+  const userJobs = activeUser
+    ? projects.filter((p) => {
+        if (isCreatorRole) {
+          return p.designer_id === activeUser.id;
+        }
+        return (
+          p.designer_id === activeUser.id ||
+          (Boolean(activeUser.email) &&
+            Boolean(p.client_email) &&
+            p.client_email!.toLowerCase() === activeUser.email.toLowerCase())
+        );
+      })
+    : [];
 
   if (!isMounted) return null;
 
@@ -1747,7 +1637,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         required
                         value={authFullName}
                         onChange={(e) => setAuthFullName(e.target.value)}
-                        placeholder="e.g. Alex Morgan"
+                        placeholder="e.g. Jaga Kelvin"
                         className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors"
                       />
                     </div>

@@ -13,16 +13,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { CheckCircle2, AlertCircle, ShieldCheck, Wifi, WifiOff, Info, RefreshCw, X } from 'lucide-react';
 import { Project, User, Role, Asset, Annotation, PinCategory, PinPriority, MarkupType, ResolutionStatus } from './server/types';
+import { INITIAL_DATA } from './shared/seedData';
 import { Theme } from './types/theme';
-import { api } from './api/client';
+import { api, setActiveGuestToken } from './api/client';
 import { supabase } from './lib/supabase';
 import { useDeviceScreen } from './hooks/useDeviceScreen';
 import {
-  getStoredSessionToken,
-  saveSessionToken,
   clearSessionToken,
+  clearAllProjectCaches,
+  getProjectsCacheKey,
   USER_STORAGE_KEY,
-  PROJECTS_CACHE_KEY
 } from './utils/cookie';
 import { Header, AppView } from './components/Header';
 import { FreelancerDashboard } from './components/FreelancerDashboard';
@@ -63,10 +63,10 @@ const DEFAULT_DESIGNER: User = {
 
 const DEFAULT_CLIENT: User = {
   id: 'usr_client_1',
-  name: 'Marcus Sterling',
-  email: 'marcus@sterlingmedia.ng',
+  name: 'Steven Okoro',
+  email: 'steven@okoromedia.ng',
   role: 'client',
-  company: 'Sterling Media & Partners',
+  company: 'Okoro Ventures & Media',
   avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
 };
 
@@ -82,14 +82,8 @@ export default function App() {
     return localStorage.getItem('canvrlab_logged_out') === 'true';
   });
 
-  const [projects, setProjects] = useState<Project[]>(() => {
-    try {
-      const cached = localStorage.getItem(PROJECTS_CACHE_KEY);
-      return cached ? JSON.parse(cached) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sandboxProject, setSandboxProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentRole, setCurrentRole] = useState<Role>(() => {
     try {
@@ -137,6 +131,7 @@ export default function App() {
 
   const handleNavigate = (view: AppView) => {
     setActiveProjectId(null);
+    setSandboxProject(null);
     setCurrentView(view);
     api.trackAnalytics('page_view', { view });
     try {
@@ -180,27 +175,18 @@ export default function App() {
 
   // Real-time synchronization state
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
-  const [liveActivityFeed, setLiveActivityFeed] = useState<DashboardActivityEvent[]>([
-    {
-      id: 'act_init_1',
-      type: 'presence',
-      title: 'Client Connected',
-      message: 'Adebayo Ogunlesi (Commercial Client) is actively online in studio.',
-      timestamp: 'Just now',
-      actorName: 'Adebayo Ogunlesi',
-    },
-    {
-      id: 'act_init_2',
-      type: 'review',
-      title: 'Review Status Updated',
-      message: 'Client reviewed Lumina Dynamics master deliverables.',
-      timestamp: '2 mins ago',
-      actorName: 'Commercial Client',
-      projectId: 'proj_lumina_identity',
-    },
-  ]);
+  const [liveActivityFeed, setLiveActivityFeed] = useState<DashboardActivityEvent[]>([]);
+  const projectsRef = useRef<Project[]>(projects);
+
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
 
   const isDark = theme === 'dark';
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+  }, [isDark]);
 
   const toggleTheme = () => {
     const nextTheme: Theme = theme === 'light' ? 'dark' : 'light';
@@ -318,37 +304,10 @@ export default function App() {
           setCurrentView(pageParam);
         }
 
-        if (localStorage.getItem('canvrlab_logged_out') === 'true') {
-          setIsLoggedOut(true);
-        } else {
-          // 1. Authoritative Session Check from SQL Server via Cookies / Bearer Header
-          try {
-            const authRes = await api.getMe();
-            if (authRes.authenticated && authRes.user) {
-              const u = authRes.user;
-              setIsLoggedOut(false);
-              if (u.role === 'designer') {
-                setDesignerUser(u);
-                setCurrentRole('designer');
-              } else {
-                setClientUser(u);
-                setCurrentRole('client');
-              }
-              try {
-                localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(u));
-              } catch {}
-            } else {
-              setIsLoggedOut(true);
-            }
-          } catch (e) {
-            console.warn('Session check fallback:', e);
-            setIsLoggedOut(true);
-          }
-        }
-
-        // 2. Tokenized Guest Portal entry
+        // 1. Tokenized Guest Portal entry (isolated exclusively to the single shared project)
         if (token) {
           try {
+            setActiveGuestToken(token);
             const guestProj = await api.getProjectByGuestToken(token);
             setProjects([guestProj]);
             setActiveProjectId(guestProj.id);
@@ -357,32 +316,80 @@ export default function App() {
             setLoading(false);
             return;
           } catch (e: any) {
-            console.warn('Guest token validation failed, falling back to all projects', e);
+            setActiveGuestToken(null);
+            console.warn('Guest token validation failed:', e);
+            showToast(e?.message || 'Guest review link is invalid or expired.', 'warn');
           }
         }
 
-        // 3. Load all projects from SQL database & synchronize cache
+        if (localStorage.getItem('canvrlab_logged_out') === 'true') {
+          setIsLoggedOut(true);
+          setProjects([]);
+          clearAllProjectCaches();
+          if (pageParam === 'dashboard') {
+            setCurrentView('login');
+          }
+          setLoading(false);
+          return;
+        }
+
+        // 2. Authoritative Session Check from SQL Server via Bearer Header / Cookies
+        let authenticatedUser: User | null = null;
         try {
-          const list = await api.getProjects();
-          if (list && list.length > 0) {
-            setProjects(list);
+          const authRes = await api.getMe();
+          if (authRes.authenticated && authRes.user) {
+            authenticatedUser = authRes.user;
+            const u = authRes.user;
+            setIsLoggedOut(false);
+            if (u.role === 'designer') {
+              setDesignerUser(u);
+              setCurrentRole('designer');
+            } else {
+              setClientUser(u);
+              setCurrentRole('client');
+            }
             try {
-              localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(list));
+              localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(u));
             } catch {}
           }
+        } catch (e) {
+          console.warn('Session check failed:', e);
+        }
 
-          if (reviewId && list) {
-            const target = list.find((p) => p.id === reviewId);
+        if (!authenticatedUser) {
+          setIsLoggedOut(true);
+          setProjects([]);
+          clearAllProjectCaches();
+          if (pageParam === 'dashboard') {
+            setCurrentView('login');
+          }
+          setLoading(false);
+          return;
+        }
+
+        // 3. Load ONLY this authenticated user's isolated SQLite vault projects (0 projects if none created)
+        try {
+          const list = await api.getProjects();
+          const ownedProjects = Array.isArray(list) ? list : [];
+          setProjects(ownedProjects);
+          try {
+            localStorage.setItem(getProjectsCacheKey(authenticatedUser.id), JSON.stringify(ownedProjects));
+          } catch {}
+
+          if (reviewId && ownedProjects.length > 0) {
+            const target = ownedProjects.find((p) => p.id === reviewId);
             if (target) {
               setActiveProjectId(target.id);
-              setCurrentRole('client');
+              setCurrentRole(authenticatedUser.role);
             }
           }
         } catch (listErr) {
-          console.warn('Could not fetch projects from backend, using cached state:', listErr);
+          console.warn('Could not fetch user vault projects from backend:', listErr);
+          setProjects([]);
         }
       } catch (err: any) {
-        console.error('Failed to load projects from backend', err);
+        console.error('Failed to initialize workspace session', err);
+        setProjects([]);
       } finally {
         setLoading(false);
       }
@@ -391,7 +398,8 @@ export default function App() {
     init();
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session?.user && (event === 'SIGNED_IN' || event === 'USER_UPDATED')) {
+      if (localStorage.getItem('canvrlab_logged_out') === 'true') return;
+      if (session?.user && event === 'USER_UPDATED') {
         const u = session.user;
         const name = u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split('@')[0] || 'User';
         const role: Role = u.user_metadata?.role || 'designer';
@@ -448,6 +456,9 @@ export default function App() {
       }
 
       if (event.type === 'pin:pushed') {
+        const ownsTarget = projectsRef.current.some((p) => p.id === event.projectId);
+        if (!ownsTarget) return;
+
         const actor = event.actorName || 'Client';
         const projTitle = event.project?.title || 'Project';
         showToast(`📌 ${actor} pushed a revision marker on "${projTitle}"`, 'info');
@@ -456,8 +467,8 @@ export default function App() {
           setProjects((prev) => prev.map((p) => (p.id === event.projectId ? event.project! : p)));
         } else {
           api.getProjects().then((list) => {
-            if (list) setProjects(list);
-          });
+            if (Array.isArray(list)) setProjects(list);
+          }).catch(() => {});
         }
 
         setLiveActivityFeed((prev) => [
@@ -475,6 +486,9 @@ export default function App() {
       }
 
       if (event.type === 'project:reviewed') {
+        const ownsTarget = projectsRef.current.some((p) => p.id === event.projectId);
+        if (!ownsTarget) return;
+
         const actor = event.actorName || 'Commercial Client';
         const projTitle = event.project?.title || 'Project';
         const stageDesc = event.stage === 'approved' ? 'Approved & Released' : 'Revision Requested';
@@ -484,8 +498,8 @@ export default function App() {
           setProjects((prev) => prev.map((p) => (p.id === event.projectId ? event.project! : p)));
         } else {
           api.getProjects().then((list) => {
-            if (list) setProjects(list);
-          });
+            if (Array.isArray(list)) setProjects(list);
+          }).catch(() => {});
         }
 
         setLiveActivityFeed((prev) => [
@@ -503,6 +517,7 @@ export default function App() {
       }
 
       if (event.type === 'pin:deleted' && event.project) {
+        if (!projectsRef.current.some((p) => p.id === event.projectId)) return;
         setProjects((prev) => prev.map((p) => (p.id === event.projectId ? event.project! : p)));
       }
     });
@@ -516,9 +531,9 @@ export default function App() {
   const handleSimulateClientOnline = () => {
     const simUser: OnlineUser = {
       id: 'usr_client_sim',
-      name: 'Adebayo Ogunlesi',
+      name: 'Mathew Epon',
       role: 'client',
-      email: 'adebayo@lumina.africa',
+      email: 'mathew@lumina.ng',
       projectId: projects[0]?.id,
       connectedAt: new Date().toISOString(),
     };
@@ -598,7 +613,7 @@ export default function App() {
         coord_y: coordY,
         category: 'visual',
         priority: 'medium',
-        created_by: 'Adebayo Ogunlesi (Client)',
+        created_by: 'Mathew Epon (Client)',
         initial_message: `Client revision #${pinNum}: Verify brand typography clearspace and edge margins at (${coordX}%, ${coordY}%).`,
       });
 
@@ -640,45 +655,112 @@ export default function App() {
     setClientUser(client);
   };
 
-  const handleResetDemo = async () => {
-    try {
-      const resetList = await api.resetDemo();
-      setProjects(resetList);
-      try {
-        localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(resetList));
-      } catch {}
-      setActiveProjectId(null);
-      showToast('Loaded Lumina Dynamics master identity project (₦100,000 in escrow, v1 & v2).', 'success');
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleExploreCanvas = async () => {
-    let target = projects.find((p) => p.id === 'proj_lumina_identity') || projects[0];
-    if (!target) {
-      try {
-        const resetList = await api.resetDemo();
-        setProjects(resetList);
-        target = resetList[0];
-        try {
-          localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(resetList));
-        } catch {}
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    if (target) {
-      setActiveProjectId(target.id);
-      setCurrentView('dashboard');
-      showToast(`Entered live proofing canvas for "${target.title}"`, 'info');
-    }
-  };
-
-  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
   const currentUser = isLoggedOut || localStorage.getItem('canvrlab_logged_out') === 'true'
     ? null
     : currentRole === 'designer' ? designerUser : clientUser;
+
+  const syncAuthenticatedSession = async (user: User, redirectToDashboard = false) => {
+    clearAllProjectCaches();
+    setActiveGuestToken(null);
+    setSandboxProject(null);
+    setActiveProjectId(null);
+    setAuditProject(null);
+    setOnlineUsers([]);
+    setLiveActivityFeed([]);
+    localStorage.removeItem('canvrlab_logged_out');
+    setIsLoggedOut(false);
+    if (user.role === 'designer') {
+      setDesignerUser(user);
+      setCurrentRole('designer');
+    } else {
+      setClientUser(user);
+      setCurrentRole('client');
+    }
+    try {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    } catch {}
+    try {
+      const list = await api.getProjects();
+      const nextProjects = Array.isArray(list) ? list : [];
+      setProjects(nextProjects);
+      try {
+        localStorage.setItem(getProjectsCacheKey(user.id), JSON.stringify(nextProjects));
+      } catch {}
+    } catch {
+      setProjects([]);
+    }
+    showToast(`Welcome, ${user.name}! Workspace session active.`, 'success');
+    if (redirectToDashboard) {
+      handleNavigate('dashboard');
+    }
+  };
+
+  const handleLogoutComplete = async () => {
+    try {
+      await api.logout();
+    } catch {}
+    clearSessionToken();
+    clearAllProjectCaches();
+    setActiveGuestToken(null);
+    localStorage.setItem('canvrlab_logged_out', 'true');
+    setIsLoggedOut(true);
+    setProjects([]);
+    setSandboxProject(null);
+    setActiveProjectId(null);
+    setAuditProject(null);
+    setOnlineUsers([]);
+    setLiveActivityFeed([]);
+    setDesignerUser(DEFAULT_DESIGNER);
+    setClientUser(DEFAULT_CLIENT);
+    showToast('Signed out of session', 'info');
+    handleNavigate('login');
+  };
+
+  const handleResetDemo = async () => {
+    if (!currentUser || isLoggedOut) {
+      showToast('Please sign in to load a workspace sample.', 'warn');
+      handleNavigate('login');
+      return;
+    }
+    try {
+      const resetList = await api.resetDemo();
+      const nextProjects = Array.isArray(resetList) ? resetList : [];
+      setProjects(nextProjects);
+      try {
+        localStorage.setItem(getProjectsCacheKey(currentUser.id), JSON.stringify(nextProjects));
+      } catch {}
+      setActiveProjectId(null);
+      setSandboxProject(null);
+      showToast('Loaded sample identity project into your private workspace.', 'success');
+    } catch (e: any) {
+      showToast(e?.message || 'Unable to load sample project.', 'warn');
+    }
+  };
+
+  const handleExploreCanvas = () => {
+    if (!isLoggedOut && currentUser && projects.length > 0) {
+      setSandboxProject(null);
+      setActiveProjectId(projects[0].id);
+      setCurrentView('dashboard');
+      showToast(`Entered live proofing canvas for "${projects[0].title}"`, 'info');
+      return;
+    }
+
+    const demoPreview = INITIAL_DATA.projects[0];
+    if (demoPreview) {
+      setSandboxProject(demoPreview);
+      showToast(`Previewing interactive canvas sandbox: "${demoPreview.title}"`, 'info');
+    }
+  };
+
+  const activeProject = sandboxProject || projects.find((p) => p.id === activeProjectId) || null;
+
+  const handleOpenEscrowAudit = () => {
+    const target = activeProject || projects[0] || INITIAL_DATA.projects[0];
+    if (target) {
+      setAuditProject(target);
+    }
+  };
 
   // Copy signed guest link
   const handleCopyGuestLink = (proj?: Project) => {
@@ -694,7 +776,7 @@ export default function App() {
 
   // Guarded Open New Project
   const handleOpenNewProject = () => {
-    const loggedOut = isLoggedOut || localStorage.getItem('canvrlab_logged_out') === 'true';
+    const loggedOut = isLoggedOut || !currentUser || localStorage.getItem('canvrlab_logged_out') === 'true';
     if (loggedOut) {
       showToast('Please sign in or register to create a new deliverable project.', 'warn');
       handleNavigate('login');
@@ -705,16 +787,22 @@ export default function App() {
 
   // Create Project (Nigerian Naira ₦)
   const handleCreateProject = async (data: any) => {
+    if (!currentUser || isLoggedOut) {
+      showToast('Please sign in to create a proofing project.', 'warn');
+      handleNavigate('login');
+      return;
+    }
     try {
       const created = await api.createProject({
         ...data,
-        designer_id: currentUser?.id || designerUser?.id || 'd1',
+        designer_id: currentUser.id,
       });
       const updated = [created, ...projects.filter((p) => p.id !== created.id)];
       setProjects(updated);
       try {
-        localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(updated));
+        localStorage.setItem(getProjectsCacheKey(currentUser.id), JSON.stringify(updated));
       } catch {}
+      setSandboxProject(null);
       setActiveProjectId(created.id);
       showToast(`Project "${created.title}" initialized with ₦${created.escrow_amount.toLocaleString('en-NG')} in escrow!`, 'success');
 
@@ -1112,7 +1200,10 @@ export default function App() {
             currentRole={currentRole}
             currentUser={currentUser || designerUser || clientUser}
             theme={theme}
-            onBack={() => setActiveProjectId(null)}
+            onBack={() => {
+              setActiveProjectId(null);
+              setSandboxProject(null);
+            }}
             onActivateAsset={handleActivateAsset}
             onCreatePin={handleCreatePin}
             onEditAnnotation={handleEditAnnotation}
@@ -1187,35 +1278,6 @@ export default function App() {
             theme={theme}
             onGoToDashboard={() => handleNavigate('dashboard')}
           />
-        ) : currentView === 'login' ? (
-          /* Dedicated Login & Registration Page */
-          <LoginPage
-            theme={theme}
-            onAuthSuccess={async (user) => {
-              localStorage.removeItem('canvrlab_logged_out');
-              setIsLoggedOut(false);
-              if (user.role === 'designer') {
-                setDesignerUser(user);
-                setCurrentRole('designer');
-              } else {
-                setClientUser(user);
-                setCurrentRole('client');
-              }
-              try {
-                localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
-              } catch {}
-              try {
-                const list = await api.getProjects();
-                if (list && list.length > 0) {
-                  setProjects(list);
-                  localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(list));
-                }
-              } catch {}
-              showToast(`Welcome, ${user.name}! Workspace session active.`, 'success');
-              handleNavigate('dashboard');
-            }}
-            onBackToStudio={() => handleNavigate('dashboard')}
-          />
         ) : currentView === 'landing' ? (
           /* SaaS / Marketing Landing Page with Modular Tech Blocks */
           <LandingPage
@@ -1225,7 +1287,14 @@ export default function App() {
             onNewProject={handleOpenNewProject}
             onOpenPricing={() => handleNavigate('pricing')}
             onOpenDocs={() => handleNavigate('docs')}
-            onOpenEscrowAudit={() => setAuditProject(projects[0] || activeProject)}
+            onOpenEscrowAudit={handleOpenEscrowAudit}
+          />
+        ) : currentView === 'login' || isLoggedOut || !currentUser ? (
+          /* Dedicated Login & Registration Page (Guarded for authenticated workspace isolation) */
+          <LoginPage
+            theme={theme}
+            onAuthSuccess={(user) => syncAuthenticatedSession(user, true)}
+            onBackToStudio={() => handleNavigate('landing')}
           />
         ) : (
           /* Dashboard View: Designer or Client Hub */
@@ -1242,7 +1311,6 @@ export default function App() {
               onNewProject={handleOpenNewProject}
               onViewEscrowLedger={(proj) => setAuditProject(proj)}
               onCopyGuestLink={(proj) => handleCopyGuestLink(proj)}
-              onLoadGoogleDemo={handleResetDemo}
               onlineUsers={onlineUsers}
               liveActivityFeed={liveActivityFeed}
               onSimulateClientOnline={handleSimulateClientOnline}
@@ -1284,14 +1352,16 @@ export default function App() {
                   isDark ? 'bg-[#140f0a] border-stone-800 wan-dot-grid-dark' : 'bg-[#ffffff] border-stone-200 wan-dot-grid-light'
                 }`}>
                   <p className="text-sm font-heading font-bold opacity-80">
-                    No active proofing sessions assigned to this client session.
+                    No active proofing projects in your workspace yet.
                   </p>
-                  <p className="text-xs opacity-75 mt-1 font-medium">Request a signed guest link from the designer or load the Lumina Dynamics demo project.</p>
+                  <p className="text-xs opacity-75 mt-1 font-medium">
+                    Create your own proofing project or open a signed guest review link sent by your designer.
+                  </p>
                   <button
-                    onClick={handleResetDemo}
+                    onClick={handleOpenNewProject}
                     className="mt-4 px-5 py-2.5 rounded-2xl font-heading font-bold text-xs text-white bg-[#f97316] hover:bg-[#ea580c] shadow-xs hover:shadow-sm transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] cursor-pointer"
                   >
-                    Load Lumina Dynamics Demo Project
+                    + Create a Proofing Project
                   </button>
                 </div>
               ) : (
@@ -1341,7 +1411,7 @@ export default function App() {
                               {proj.title}
                             </h3>
                             <p className={`text-xs mt-1 font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'}`}>
-                              Designer: <strong>{proj.designer_id === 'usr_designer_1' ? 'Otuyelu Adeyiyinsola' : 'Elena Vance'}</strong> &bull; Version {activeAsset?.version_label}
+                              Designer: <strong>{proj.designer_id === 'usr_designer_1' ? 'Otuyelu Adeyiyinsola' : 'Ola Faustina'}</strong> &bull; Version {activeAsset?.version_label}
                             </p>
                           </div>
                         </div>
@@ -1405,40 +1475,8 @@ export default function App() {
         onSelectRole={handleRoleChange}
         onUpdateProfiles={handleUpdateProfiles}
         onNavigate={handleNavigate}
-        onAuthSuccess={async (user) => {
-          localStorage.removeItem('canvrlab_logged_out');
-          setIsLoggedOut(false);
-          if (user.role === 'designer') {
-            setDesignerUser(user);
-            setCurrentRole('designer');
-          } else {
-            setClientUser(user);
-            setCurrentRole('client');
-          }
-          try {
-            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
-          } catch {}
-          try {
-            const list = await api.getProjects();
-            if (list && list.length > 0) {
-              setProjects(list);
-              localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(list));
-            }
-          } catch {}
-          showToast(`Welcome, ${user.name}! Workspace session active.`, 'success');
-        }}
-        onLogoutSuccess={() => {
-          clearSessionToken();
-          localStorage.setItem('canvrlab_logged_out', 'true');
-          setIsLoggedOut(true);
-          setDesignerUser(null as any);
-          setClientUser(null as any);
-          try {
-            localStorage.removeItem(USER_STORAGE_KEY);
-          } catch {}
-          showToast('Signed out of session', 'info');
-          handleNavigate('login');
-        }}
+        onAuthSuccess={(user) => syncAuthenticatedSession(user, false)}
+        onLogoutSuccess={handleLogoutComplete}
       />
 
       {/* Role Switcher Modal */}

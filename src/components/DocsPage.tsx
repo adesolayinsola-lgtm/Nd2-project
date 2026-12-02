@@ -381,7 +381,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                 To create a new proof, click <strong>"Create Deliverable"</strong> or <strong>"New Project"</strong> in the top header. You will provide:
               </p>
               <ul className={`text-xs space-y-2 list-disc list-inside ${isDark ? 'text-stone-300' : 'text-stone-600'}`}>
-                <li><strong>Project Title:</strong> e.g., <em>"Sterling &amp; Partners - Brand Identity &amp; Logo System"</em></li>
+                <li><strong>Project Title:</strong> e.g., <em>"Okoro Ventures &amp; Media - Brand Identity &amp; Logo System"</em></li>
                 <li><strong>Client Information:</strong> Client contact name, business company, email address, and optional phone/WhatsApp number.</li>
                 <li><strong>Milestone Escrow Fee:</strong> The agreed contract sum in Nigerian Naira (₦ NGN).</li>
                 <li><strong>Design Asset Upload:</strong> Vector SVG or raster files (PNG, JPEG, WebP). Files are rendered in crisp, high-DPI canvas view.</li>

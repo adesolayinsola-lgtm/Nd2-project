@@ -3,7 +3,7 @@ import { Eye, EyeOff, Lock, Mail, User, ArrowLeft, ArrowRight, ShieldCheck, Chec
 import { Theme } from '../types/theme';
 import { User as UserType, Role } from '../server/types';
 import { api } from '../api/client';
-import { saveSessionToken, setCookie, USER_STORAGE_KEY } from '../utils/cookie';
+import { saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
 
 interface LoginPageProps {
   theme: Theme;
@@ -42,48 +42,37 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   // Handle Google Auth
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
+    const userEmail = email.trim().toLowerCase();
+    if (!userEmail || !userEmail.includes('@')) {
+      setErrorMsg('Please enter your Google account email before continuing with SSO.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const userEmail = email.trim() || 'adesolayinsola@gmail.com';
       const userName = userEmail.split('@')[0];
-      const formattedName = userName === 'adesolayinsola' ? 'Otuyelu Adeyiyinsola Israel' : (userName.charAt(0).toUpperCase() + userName.slice(1));
+      const formattedName = userName.charAt(0).toUpperCase() + userName.slice(1);
 
       const res = await api.loginWithGoogle({
         email: userEmail,
         name: formattedName,
-        avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
         role: selectedRole,
       });
 
-      if (res?.user) {
-        saveSessionToken(res.token || res.user.id);
-        setCookie('xivarlab_session', res.token || res.user.id, 30);
-        localStorage.removeItem('canvrlab_logged_out');
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-        setSuccessMsg(`Welcome, ${res.user.name}!`);
-        setTimeout(() => {
-          onAuthSuccess(res.user);
-        }, 400);
+      if (!res?.user || !res?.token) {
+        throw new Error('Authentication server did not issue a valid session token.');
       }
+
+      saveSessionToken(res.token);
+      localStorage.removeItem('canvrlab_logged_out');
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+      setSuccessMsg(`Welcome, ${res.user.name}!`);
+      setTimeout(() => {
+        onAuthSuccess(res.user);
+      }, 300);
     } catch (err: any) {
       console.warn('[Google Sign-In Error]:', err);
-      // Fallback local Google identity
-      const fallbackUser: UserType = {
-        id: `usr_g_${Date.now()}`,
-        name: 'Otuyelu Adeyiyinsola Israel',
-        email: 'adesolayinsola@gmail.com',
-        role: selectedRole,
-        company: 'CanvrLab Studio',
-        avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-      };
-      saveSessionToken(fallbackUser.id);
-      setCookie('xivarlab_session', fallbackUser.id, 30);
-      localStorage.removeItem('canvrlab_logged_out');
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(fallbackUser));
-      setSuccessMsg(`Authenticated as ${fallbackUser.email} via Google Auth.`);
-      setTimeout(() => {
-        onAuthSuccess(fallbackUser);
-      }, 400);
+      setErrorMsg(err?.message || 'Google authentication failed. Please use your registered password or verify your email.');
     } finally {
       setLoading(false);
     }
@@ -120,16 +109,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           password,
         });
 
-        if (res?.user) {
-          saveSessionToken(res.token || res.user.id);
-          setCookie('xivarlab_session', res.token || res.user.id, 30);
-          localStorage.removeItem('canvrlab_logged_out');
-          localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-          setSuccessMsg(`Welcome back, ${res.user.name}!`);
-          setTimeout(() => {
-            onAuthSuccess(res.user);
-          }, 350);
+        if (!res?.user || !res?.token) {
+          throw new Error('Authentication server did not issue a valid session token.');
         }
+
+        saveSessionToken(res.token);
+        localStorage.removeItem('canvrlab_logged_out');
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+        setSuccessMsg(`Welcome back, ${res.user.name}!`);
+        setTimeout(() => {
+          onAuthSuccess(res.user);
+        }, 250);
       } else if (mode === 'create-account') {
         const res = await api.register({
           name: fullName.trim(),
@@ -139,16 +129,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           company: selectedRole === 'designer' ? 'Creative Studio' : 'Client Organization',
         });
 
-        if (res?.user) {
-          saveSessionToken(res.token || res.user.id);
-          setCookie('xivarlab_session', res.token || res.user.id, 30);
-          localStorage.removeItem('canvrlab_logged_out');
-          localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-          setSuccessMsg(`Account created! Welcome, ${res.user.name}.`);
-          setTimeout(() => {
-            onAuthSuccess(res.user);
-          }, 350);
+        if (!res?.user || !res?.token) {
+          throw new Error('Account registration did not issue a valid session token.');
         }
+
+        saveSessionToken(res.token);
+        localStorage.removeItem('canvrlab_logged_out');
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+        setSuccessMsg(`Account created! Welcome, ${res.user.name}.`);
+        setTimeout(() => {
+          onAuthSuccess(res.user);
+        }, 250);
       }
     } catch (err: any) {
       console.error('[Auth Error]:', err);
@@ -183,33 +174,33 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }, 600);
   };
 
-  // Quick Demo Login Shortcuts for rapid evaluation
-  const handleQuickDemo = (role: 'designer' | 'client') => {
+  // Quick Demo Login Shortcuts verified through backend authentication
+  const handleQuickDemo = async (role: 'designer' | 'client') => {
     setErrorMsg(null);
-    const demoUser: UserType = role === 'designer' ? {
-      id: 'usr_designer_01',
-      name: 'Otuyelu Adeyiyinsola Israel',
-      email: 'adesolayinsola@gmail.com',
-      role: 'designer',
-      company: 'CanvrLab Lead Studio',
-      avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
-    } : {
-      id: 'usr_client_01',
-      name: 'Lumina Dynamics Reviewer',
-      email: 'client@luminadynamics.com',
-      role: 'client',
-      company: 'Lumina Dynamics Corp',
-      avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
-    };
+    setSuccessMsg(null);
+    setLoading(true);
+    try {
+      const res = await api.login({
+        email: role === 'designer' ? 'adesola@canvrlab.com' : 'steven@okoromedia.ng',
+        password: 'canvrlab_demo_2026',
+      });
 
-    saveSessionToken(demoUser.id);
-    setCookie('xivarlab_session', demoUser.id, 30);
-    localStorage.removeItem('canvrlab_logged_out');
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(demoUser));
-    setSuccessMsg(`Logged in as ${demoUser.name} (${demoUser.role})`);
-    setTimeout(() => {
-      onAuthSuccess(demoUser);
-    }, 300);
+      if (!res?.user || !res?.token) {
+        throw new Error('Demo authentication did not return a valid session token.');
+      }
+
+      saveSessionToken(res.token);
+      localStorage.removeItem('canvrlab_logged_out');
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+      setSuccessMsg(`Logged in as ${res.user.name} (${res.user.role})`);
+      setTimeout(() => {
+        onAuthSuccess(res.user);
+      }, 250);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to sign into demo workspace.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -534,21 +525,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() => handleQuickDemo('designer')}
-                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
+                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-50 ${
                     isDark ? 'border-stone-800 bg-stone-900/60 hover:bg-stone-800 text-stone-300' : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700'
                   }`}
                 >
-                  ⚡ Creator: Israel Adesola
+                  Creator: Israel Adesola
                 </button>
                 <button
                   type="button"
+                  disabled={loading}
                   onClick={() => handleQuickDemo('client')}
-                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
+                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-50 ${
                     isDark ? 'border-stone-800 bg-stone-900/60 hover:bg-stone-800 text-stone-300' : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700'
                   }`}
                 >
-                  ⚡ Client: Lumina Corp
+                  Client: Steven Okoro
                 </button>
               </div>
             </div>

@@ -186,7 +186,7 @@ export const ClientApprovalModal: React.FC<ClientApprovalModalProps> = ({
 
             <div className="flex justify-between items-center opacity-85">
               <span className="font-medium">Beneficiary Designer:</span>
-              <span className="font-bold">{project.designer_id === 'usr_designer_1' ? 'Otuyelu Adeyiyinsola' : 'Elena Vance'} (Design Studio)</span>
+              <span className="font-bold">{project.designer_id === 'usr_designer_1' ? 'Otuyelu Adeyiyinsola' : 'Ola Faustina'} (Design Studio)</span>
             </div>
             <div className="flex justify-between items-center opacity-85">
               <span className="font-medium">Production Deliverable:</span>
@@ -209,7 +209,7 @@ export const ClientApprovalModal: React.FC<ClientApprovalModalProps> = ({
                 type="text"
                 value={reviewClientCompany}
                 onChange={(e) => setReviewClientCompany(e.target.value)}
-                placeholder="e.g. Acme Studio / Sterling Media"
+                placeholder="e.g. Faustina Studio / Okoro Ventures"
                 className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
                   isDark ? 'bg-[#0e0b08] border-stone-800 text-stone-100' : 'bg-white border-stone-200 text-stone-900'
                 }`}
@@ -226,7 +226,7 @@ export const ClientApprovalModal: React.FC<ClientApprovalModalProps> = ({
                 required
                 value={signature}
                 onChange={(e) => setSignature(e.target.value)}
-                placeholder="e.g. Tunde Balogun"
+                placeholder="e.g. Tunde Ednut"
                 className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
                   isDark ? 'bg-[#0e0b08] border-stone-800 text-stone-100' : 'bg-white border-stone-200 text-stone-900'
                 }`}

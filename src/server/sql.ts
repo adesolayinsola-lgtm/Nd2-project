@@ -241,6 +241,44 @@ function loadSchemaSql(): string {
   return FALLBACK_SCHEMA_SQL;
 }
 
+async function initSqlJsEngine() {
+  const wasmBinary = loadSqlWasmBinary();
+  if (wasmBinary) {
+    try {
+      return await initSqlJs({ wasmBinary });
+    } catch (err) {
+      console.warn('[SQL] WASM init failed, falling back to pure-JS sql-asm:', err);
+    }
+  }
+
+  // Fallback 1: Pure-JS asm build (zero .wasm file needed in Vercel Serverless bundles)
+  try {
+    const reqUrl = typeof import.meta !== 'undefined' && import.meta.url ? import.meta.url : undefined;
+    if (reqUrl) {
+      const req = createRequire(reqUrl);
+      const initAsm = req('sql.js/dist/sql-asm.js');
+      const initFn = typeof initAsm === 'function' ? initAsm : initAsm?.default;
+      if (typeof initFn === 'function') {
+        return await initFn();
+      }
+    }
+  } catch (err) {
+    console.warn('[SQL] createRequire sql-asm fallback failed:', err);
+  }
+
+  try {
+    const asmMod: any = await import('sql.js/dist/sql-asm.js');
+    const initFn = typeof asmMod === 'function' ? asmMod : asmMod?.default;
+    if (typeof initFn === 'function') {
+      return await initFn();
+    }
+  } catch (err) {
+    console.warn('[SQL] ESM import sql-asm fallback failed:', err);
+  }
+
+  return await initSqlJs();
+}
+
 let sqlDbInstance: SqlJsDatabase | null = null;
 let sqlDbInitPromise: Promise<SqlJsDatabase> | null = null;
 
@@ -248,33 +286,30 @@ export async function getSqlDb(): Promise<SqlJsDatabase> {
   if (sqlDbInstance) return sqlDbInstance;
   if (sqlDbInitPromise) return sqlDbInitPromise;
 
-  sqlDbInitPromise = (async () => {
-    const wasmBinary = loadSqlWasmBinary();
-    const SQL = await initSqlJs(wasmBinary ? { wasmBinary } : undefined);
+  sqlDbInitPromise = (async (): Promise<SqlJsDatabase> => {
+    const SQL = await initSqlJsEngine();
 
     const dir = path.dirname(RUNTIME_SQLITE_FILE);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
 
-    let loaded = false;
+    let db: SqlJsDatabase | null = null;
     if (fs.existsSync(RUNTIME_SQLITE_FILE)) {
       try {
         const fileBuffer = fs.readFileSync(RUNTIME_SQLITE_FILE);
-        sqlDbInstance = new SQL.Database(fileBuffer);
-        loaded = true;
+        db = new SQL.Database(fileBuffer);
       } catch (e) {
         console.warn('[SQL] Corrupt runtime database file, re-initializing:', e);
       }
     }
 
-    if (!loaded && IS_VERCEL) {
+    if (!db && IS_VERCEL) {
       for (const seedPath of SEED_SQLITE_CANDIDATES) {
         if (fs.existsSync(seedPath)) {
           try {
             const seedBuffer = fs.readFileSync(seedPath);
-            sqlDbInstance = new SQL.Database(seedBuffer);
-            loaded = true;
+            db = new SQL.Database(seedBuffer);
             break;
           } catch (e) {
             console.warn('[SQL] Failed to read bundled seed SQLite:', e);
@@ -283,14 +318,14 @@ export async function getSqlDb(): Promise<SqlJsDatabase> {
       }
     }
 
-    if (!loaded || !sqlDbInstance) {
-      sqlDbInstance = new SQL.Database();
-    }
+    const finalDb: SqlJsDatabase = db ?? new SQL.Database();
 
     const schemaSql = loadSchemaSql();
-    sqlDbInstance.run(schemaSql);
+    finalDb.run('PRAGMA foreign_keys = ON;');
+    finalDb.run(schemaSql);
+    sqlDbInstance = finalDb;
 
-    return sqlDbInstance;
+    return finalDb;
   })();
 
   try {

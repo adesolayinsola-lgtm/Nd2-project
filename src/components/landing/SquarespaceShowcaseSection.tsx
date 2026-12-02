@@ -40,9 +40,9 @@ const SHOWCASE_PROJECTS: ShowcaseProjectSample[] = [
     escrowNaira: '₦250,000',
     escrowUsd: '$160',
     escrowStateLabel: 'Funds Secured',
-    reviewerName: 'Joanna Doe',
+    reviewerName: 'Sophia Okon',
     clientCompany: 'Lumina Dynamics',
-    creatorName: 'John Doe',
+    creatorName: 'Emeka Nelson',
     stage: 'in_review',
     openPins: 2,
     fixedPins: 2,
@@ -58,9 +58,9 @@ const SHOWCASE_PROJECTS: ShowcaseProjectSample[] = [
     escrowNaira: '₦420,000',
     escrowUsd: '$270',
     escrowStateLabel: 'Funds Secured',
-    reviewerName: 'Joanna Doe',
+    reviewerName: 'Steven Okoro',
     clientCompany: 'Monolith Labs',
-    creatorName: 'John Doe',
+    creatorName: 'Ola Faustina',
     stage: 'in_review',
     openPins: 1,
     fixedPins: 4,
@@ -75,9 +75,9 @@ const SHOWCASE_PROJECTS: ShowcaseProjectSample[] = [
     escrowNaira: '₦350,000',
     escrowUsd: '$225',
     escrowStateLabel: 'Escrow Disbursed',
-    reviewerName: 'Joanna Doe',
+    reviewerName: 'Mathew Epon',
     clientCompany: 'Atelier Media',
-    creatorName: 'John Doe',
+    creatorName: 'Jaga Kelvin',
     stage: 'approved',
     openPins: 0,
     fixedPins: 5,
@@ -92,9 +92,9 @@ const SHOWCASE_PROJECTS: ShowcaseProjectSample[] = [
     escrowNaira: '₦185,000',
     escrowUsd: '$120',
     escrowStateLabel: 'Funds Secured',
-    reviewerName: 'Joanna Doe',
+    reviewerName: 'Tunde Ednut',
     clientCompany: 'Nocturne Goods',
-    creatorName: 'John Doe',
+    creatorName: 'Emeka Nelson',
     stage: 'changes_requested',
     openPins: 3,
     fixedPins: 1,
@@ -200,7 +200,7 @@ export const SquarespaceShowcaseSection: React.FC<SquarespaceShowcaseSectionProp
                   <PreviewPushPin pinNumber={1} status="resolved" xPercent={24} yPercent={36} />
 
                   {project.hasCursor && (
-                    <CollaboratorCursor name="Joanna Doe" xPercent={72} yPercent={25} color="#0284c7" />
+                    <CollaboratorCursor name="Sophia Okon" xPercent={72} yPercent={25} color="#0284c7" />
                   )}
                 </div>
 

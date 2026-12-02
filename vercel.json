@@ -7,7 +7,7 @@
   "functions": {
     "api/**/*.ts": {
       "maxDuration": 30,
-      "includeFiles": "{data/**,src/server/schema.sql,node_modules/sql.js/dist/sql-wasm.wasm}"
+      "includeFiles": "data/**"
     }
   },
   "rewrites": [

@@ -1,7 +1,7 @@
 /**
  * @file src/api/client.ts
  * @description Type-safe HTTP API client with automated authorization header
- * injection, cookie retention, and resilient offline interception.
+ * injection, cookie retention, safe JSON response parsing, and resilient handling.
  *
  * @author Otuyelu Adeyiyinsola Israel (Sholar) <@sholar>
  * Engineered with precision in Lagos, NG.
@@ -9,7 +9,23 @@
  */
 
 import { Project, Asset, Annotation, Comment, EscrowTransaction, ApprovalStage, ResolutionStatus, PinCategory, PinPriority } from '../server/types';
-import { getStoredSessionToken, saveSessionToken, clearSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
+import {
+  getStoredSessionToken,
+  saveSessionToken,
+  clearSessionToken,
+  clearAllProjectCaches,
+  USER_STORAGE_KEY,
+} from '../utils/cookie';
+
+let activeGuestToken: string | null = null;
+
+export function setActiveGuestToken(token: string | null): void {
+  activeGuestToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getActiveGuestToken(): string | null {
+  return activeGuestToken;
+}
 
 async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -18,22 +34,45 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
 
   const token = getStoredSessionToken();
   const headers = new Headers(options.headers || {});
-  
+
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  
+
+  if (activeGuestToken && !headers.has('X-Guest-Token')) {
+    headers.set('X-Guest-Token', activeGuestToken);
+  }
+
   try {
     return await fetch(url, {
       ...options,
       headers,
-      credentials: 'include', // Include real browser cookies on all requests
+      credentials: 'include',
     });
   } catch (err: any) {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       throw new Error('User is offline: No internet connection detected.');
     }
     throw err;
+  }
+}
+
+async function parseJsonSafe(res: Response, fallbackError = 'Request failed'): Promise<any> {
+  const text = await res.text();
+  if (!text) {
+    if (!res.ok) {
+      throw new Error(`${fallbackError} (HTTP ${res.status})`);
+    }
+    return {};
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (!res.ok) {
+      throw new Error(`${fallbackError} (HTTP ${res.status})`);
+    }
+    throw new Error('Server returned an unexpected non-JSON response.');
   }
 }
 
@@ -44,21 +83,23 @@ export const api = {
     if (query) params.set('q', query);
     if (stage && stage !== 'all') params.set('stage', stage);
 
-    const res = await authFetch(`/api/projects?${params.toString()}`);
-    const data = await res.json();
+    const qs = params.toString();
+    const res = await authFetch(qs ? `/api/projects?${qs}` : '/api/projects');
+    const data = await parseJsonSafe(res, 'Failed to fetch projects');
+    if (!res.ok) throw new Error(data.error || 'Failed to fetch projects');
     return data.projects || [];
   },
 
   async getProject(id: string): Promise<Project> {
     const res = await authFetch(`/api/projects/${encodeURIComponent(id)}`);
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to fetch project');
     if (!res.ok) throw new Error(data.error || 'Failed to fetch project');
     return data.project;
   },
 
   async getProjectByGuestToken(token: string): Promise<Project> {
     const res = await authFetch(`/api/review/${encodeURIComponent(token)}`);
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Invalid or expired review link');
     if (!res.ok) throw new Error(data.error || 'Invalid or expired review link');
     return data.project;
   },
@@ -69,7 +110,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to create project');
     if (!res.ok) throw new Error(data.error || 'Failed to create project');
     return data.project;
   },
@@ -80,7 +121,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ stage }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to update approval stage');
     if (!res.ok) throw new Error(data.error || 'Failed to update approval stage');
     return data.project;
   },
@@ -100,7 +141,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to update project details');
     if (!res.ok) throw new Error(data.error || 'Failed to update project details');
     return data.project;
   },
@@ -114,7 +155,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to upload asset version');
     if (!res.ok) throw new Error(data.error || 'Failed to upload asset version');
     return { asset: data.asset, project: data.project };
   },
@@ -124,7 +165,7 @@ export const api = {
       `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/activate`,
       { method: 'POST' }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to set active asset');
     if (!res.ok) throw new Error(data.error || 'Failed to set active asset');
     return data.project;
   },
@@ -142,7 +183,7 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to create pin');
     if (!res.ok) throw new Error(data.error || 'Failed to create pin');
     return { annotation: data.annotation, project: data.project };
   },
@@ -168,7 +209,7 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to update pin');
     if (!res.ok) throw new Error(data.error || 'Failed to update pin');
     return { annotation: data.annotation, project: data.project };
   },
@@ -179,7 +220,17 @@ export const api = {
     status: ResolutionStatus,
     resolvedBy?: string
   ): Promise<{ annotation: Annotation; project: Project }> {
-    return this.updateAnnotation(projectId, pinId, { status, resolved_by: resolvedBy });
+    const res = await authFetch(
+      `/api/projects/${encodeURIComponent(projectId)}/pins/${encodeURIComponent(pinId)}/status`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, resolved_by: resolvedBy }),
+      }
+    );
+    const data = await parseJsonSafe(res, 'Failed to update pin status');
+    if (!res.ok) throw new Error(data.error || 'Failed to update pin status');
+    return { annotation: data.annotation, project: data.project };
   },
 
   async editAnnotation(
@@ -195,7 +246,7 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to edit annotation');
     if (!res.ok) throw new Error(data.error || 'Failed to edit annotation');
     return { annotation: data.annotation, project: data.project };
   },
@@ -213,7 +264,7 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to add comment');
     if (!res.ok) throw new Error(data.error || 'Failed to add comment');
     return { comment: data.comment, project: data.project };
   },
@@ -223,7 +274,7 @@ export const api = {
       `/api/projects/${encodeURIComponent(projectId)}/pins/${encodeURIComponent(pinId)}`,
       { method: 'DELETE' }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to delete pin');
     if (!res.ok) throw new Error(data.error || 'Failed to delete pin');
     return data.project;
   },
@@ -240,7 +291,7 @@ export const api = {
         body: JSON.stringify(payload),
       }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to release escrow');
     if (!res.ok) throw new Error(data.error || 'Failed to release escrow');
     return { project: data.project, transaction: data.transaction };
   },
@@ -249,7 +300,8 @@ export const api = {
     const res = await authFetch(
       `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/watermark-overlay?reviewer=${encodeURIComponent(reviewer || '')}`
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to load watermark overlay');
+    if (!res.ok) throw new Error(data.error || 'Failed to load watermark overlay');
     return data;
   },
 
@@ -261,7 +313,7 @@ export const api = {
       `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/sign-download`,
       { method: 'POST' }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Master deliverable download locked.');
     if (!res.ok) throw new Error(data.error || 'Master deliverable download locked.');
     return data;
   },
@@ -279,7 +331,7 @@ export const api = {
         body: JSON.stringify({ token }),
       }
     );
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Master deliverable download locked.');
     if (!res.ok) throw new Error(data.error || 'Master deliverable download locked.');
     return {
       download_url: data.downloadUrl,
@@ -289,7 +341,7 @@ export const api = {
 
   async getUsers(): Promise<any[]> {
     const res = await authFetch('/api/users');
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to fetch users');
     return data.users || [];
   },
 
@@ -307,17 +359,20 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Registration failed');
     if (!res.ok) {
       const err = new Error(data.error || 'Registration failed');
       (err as any).status = res.status;
       (err as any).code = data.code;
       throw err;
     }
+    clearAllProjectCaches();
+    setActiveGuestToken(null);
     if (data.token) {
       saveSessionToken(data.token);
     }
     if (data.user && typeof localStorage !== 'undefined') {
+      localStorage.removeItem('canvrlab_logged_out');
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
     }
     return data;
@@ -329,7 +384,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Login failed');
     if (!res.ok) {
       const err = new Error(data.error || 'Login failed');
       (err as any).status = res.status;
@@ -337,32 +392,39 @@ export const api = {
       (err as any).details = data.details;
       throw err;
     }
+    clearAllProjectCaches();
+    setActiveGuestToken(null);
     if (data.token) {
       saveSessionToken(data.token);
     }
     if (data.user && typeof localStorage !== 'undefined') {
+      localStorage.removeItem('canvrlab_logged_out');
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
     }
     return data;
   },
 
   async loginWithGoogle(payload: {
-    email: string;
+    email?: string;
     name?: string;
     avatar_url?: string;
     role?: string;
+    access_token?: string;
   }): Promise<{ user: any; token: string }> {
     const res = await authFetch('/api/auth/google', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Google login failed');
+    const data = await parseJsonSafe(res, 'SSO login failed');
+    if (!res.ok) throw new Error(data.error || 'SSO login failed');
+    clearAllProjectCaches();
+    setActiveGuestToken(null);
     if (data.token) {
       saveSessionToken(data.token);
     }
     if (data.user && typeof localStorage !== 'undefined') {
+      localStorage.removeItem('canvrlab_logged_out');
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
     }
     return data;
@@ -374,7 +436,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Update user failed');
     if (!res.ok) throw new Error(data.error || 'Update user failed');
     return data.user;
   },
@@ -385,7 +447,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount, txHash }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to fund escrow');
     if (!res.ok) throw new Error(data.error || 'Failed to fund escrow');
     return data.project;
   },
@@ -396,21 +458,26 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to dispute escrow');
     if (!res.ok) throw new Error(data.error || 'Failed to dispute escrow');
     return data.project;
   },
 
   async getEscrows(): Promise<{ escrows: any[]; totalLocked: number; totalReleased: number }> {
     const res = await authFetch('/api/escrows');
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to fetch escrows');
     if (!res.ok) throw new Error(data.error || 'Failed to fetch escrows');
-    return data.escrows || { escrows: [], totalLocked: 0, totalReleased: 0 };
+    return {
+      escrows: Array.isArray(data.escrows) ? data.escrows : [],
+      totalLocked: Number(data.totalLocked || 0),
+      totalReleased: Number(data.totalReleased || 0),
+    };
   },
 
   async resetDemo(): Promise<Project[]> {
     const res = await authFetch('/api/reset-demo', { method: 'POST' });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to load demo workspace');
+    if (!res.ok) throw new Error(data.error || 'Failed to load demo workspace');
     return data.projects || [];
   },
 
@@ -418,7 +485,7 @@ export const api = {
     try {
       const res = await authFetch('/api/auth/me');
       if (!res.ok) return { authenticated: false };
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Session check failed');
       if (data.authenticated && data.user && typeof localStorage !== 'undefined') {
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
       }
@@ -431,7 +498,10 @@ export const api = {
   async logout(): Promise<void> {
     try {
       await authFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Non-blocking logout network failure
     } finally {
+      setActiveGuestToken(null);
       clearSessionToken();
     }
   },
@@ -439,7 +509,7 @@ export const api = {
   async getAuditLogs(): Promise<any[]> {
     try {
       const res = await authFetch('/api/audit-logs');
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Failed to fetch audit logs');
       return data.logs || [];
     } catch {
       return [];
@@ -449,7 +519,7 @@ export const api = {
   async getMetrics(): Promise<any> {
     try {
       const res = await authFetch('/api/metrics');
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Failed to fetch metrics');
       return data.metrics || null;
     } catch {
       return null;
@@ -459,7 +529,7 @@ export const api = {
   async getBanks(): Promise<Array<{ name: string; code: string; slug: string }>> {
     try {
       const res = await authFetch('/api/banking/banks');
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Failed to fetch banks');
       return data.banks || [];
     } catch {
       return [];
@@ -472,7 +542,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account_number: accountNumber, bank_code: bankCode }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to resolve account');
     if (!res.ok) throw new Error(data.error || 'Failed to resolve account');
     return data;
   },
@@ -481,7 +551,7 @@ export const api = {
     try {
       const url = userId ? `/api/banking/accounts?userId=${encodeURIComponent(userId)}` : '/api/banking/accounts';
       const res = await authFetch(url);
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Failed to fetch bank accounts');
       return data.accounts || [];
     } catch {
       return [];
@@ -500,7 +570,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res, 'Failed to save bank account');
     if (!res.ok) throw new Error(data.error || 'Failed to save bank account');
     return data.account;
   },

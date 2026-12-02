@@ -78,7 +78,7 @@ export const HowItWorksWorkflow: React.FC<HowItWorksWorkflowProps> = ({ theme })
                     Upload Iterative Revision (v2.4)
                   </div>
                   <div className="text-[10px] font-medium text-[#d6cec5] truncate">
-                    Uploaded by John Doe &bull; Master Vault
+                    Uploaded by Emeka Nelson &bull; Master Vault
                   </div>
                 </div>
                 <div className="p-1 rounded-lg border border-[#5d544b] text-stone-300 shrink-0">
@@ -117,7 +117,7 @@ export const HowItWorksWorkflow: React.FC<HowItWorksWorkflowProps> = ({ theme })
                       isDark ? 'bg-[#120b05] border-stone-800 text-stone-200' : 'bg-white border-stone-200 text-stone-800'
                     }`}
                   >
-                    Calibrated +4px optical kerning per Joanna Doe pin #2 feedback.
+                    Calibrated +4px optical kerning per Sophia Okon pin #2 feedback.
                   </div>
                 </div>
 
@@ -224,7 +224,7 @@ export const HowItWorksWorkflow: React.FC<HowItWorksWorkflowProps> = ({ theme })
 
                   {/* Active Pushpin #2 + Live Collaborator Cursor */}
                   <PreviewPushPin pinNumber={2} status="in_progress" xPercent={58.4} yPercent={42} isSelected />
-                  <CollaboratorCursor name="Joanna Doe" xPercent={66} yPercent={22} color="#0284c7" />
+                  <CollaboratorCursor name="Sophia Okon" xPercent={66} yPercent={22} color="#0284c7" />
                 </div>
               </div>
 
@@ -236,7 +236,7 @@ export const HowItWorksWorkflow: React.FC<HowItWorksWorkflowProps> = ({ theme })
               >
                 <span className="truncate">
                   <strong className="text-amber-500 mr-1">v2.4:</strong>
-                  <span className="opacity-85">Joanna Doe reviewing pin #2</span>
+                  <span className="opacity-85">Sophia Okon reviewing pin #2</span>
                 </span>
                 <span className="font-mono font-bold text-amber-500 shrink-0 ml-2">In Review</span>
               </div>
@@ -321,7 +321,7 @@ export const HowItWorksWorkflow: React.FC<HowItWorksWorkflowProps> = ({ theme })
                   </div>
                   <div className="flex justify-between items-center text-[10px]">
                     <span className="opacity-80">Beneficiary Designer:</span>
-                    <span className="font-bold">John Doe (Design Studio)</span>
+                    <span className="font-bold">Emeka Nelson (Design Studio)</span>
                   </div>
                   <div className="flex justify-between items-center text-[10px]">
                     <span className="opacity-80">Production Deliverable:</span>
@@ -339,7 +339,7 @@ export const HowItWorksWorkflow: React.FC<HowItWorksWorkflowProps> = ({ theme })
                     <div className="text-[9px] font-mono font-bold uppercase tracking-wider text-emerald-500">
                       Legal Client Signature
                     </div>
-                    <div className="font-serif italic font-bold text-sm">Joanna Doe</div>
+                    <div className="font-serif italic font-bold text-sm">Sophia Okon</div>
                   </div>
                   <div className="flex items-center gap-1 text-emerald-500 font-mono text-[10px] font-bold">
                     <CheckCircle2 className="w-4 h-4" />

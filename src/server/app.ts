@@ -65,6 +65,7 @@ export function broadcastRealtimeEvent(payload: any) {
 }
 
 export const app = express();
+app.set('trust proxy', 1);
 
 // ==============================================================================
 // APPLICATION SECURITY HEADERS & DEFENSIVE HYGIENE
@@ -140,7 +141,7 @@ function hashPassword(password: string): string {
 }
 
 function verifyPassword(password: string, storedHash?: string): boolean {
-  if (!storedHash) return false;
+  if (!storedHash || !password) return false;
   try {
     if (storedHash.startsWith('scrypt:')) {
       const parts = storedHash.split(':');
@@ -148,18 +149,22 @@ function verifyPassword(password: string, storedHash?: string): boolean {
       const salt = parts[1];
       const originalKey = parts[2];
       const derivedKey = crypto.scryptSync(password, salt, 64).toString('hex');
-      return crypto.timingSafeEqual(Buffer.from(derivedKey, 'utf8'), Buffer.from(originalKey, 'utf8'));
+      const a = Buffer.from(derivedKey, 'utf8');
+      const b = Buffer.from(originalKey, 'utf8');
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
     }
     if (storedHash.startsWith('hash_')) {
       const decoded = Buffer.from(storedHash.replace('hash_', ''), 'base64').toString('utf8');
-      return decoded === password;
+      const a = Buffer.from(decoded, 'utf8');
+      const b = Buffer.from(password, 'utf8');
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
     }
     if (
       storedHash === 'hashed_password_xivarlab' ||
       storedHash === 'hashed_password_canvrlab' ||
       storedHash === 'hashed_secret_designer'
     ) {
-      return true;
+      return password === 'canvrlab_demo_2026';
     }
   } catch {
     return false;
@@ -175,13 +180,45 @@ function sanitizeInput(val: any): string {
     .trim();
 }
 
-const COOKIE_SECURITY_CONFIG = {
-  httpOnly: true,
-  sameSite: 'lax' as const,
-  secure: process.env.NODE_ENV === 'production' || IS_VERCEL,
-  maxAge: 30 * 24 * 60 * 60 * 1000,
-  path: '/',
-};
+function sanitizeUser(user: any) {
+  if (!user) return null;
+  const { password_hash: _ignored, ...safeUser } = user;
+  return safeUser;
+}
+
+function getCookieConfig(req: express.Request) {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    IS_VERCEL ||
+    process.env.NODE_ENV === 'production';
+
+  if (isHttps) {
+    return {
+      httpOnly: true,
+      sameSite: 'none' as const,
+      secure: true,
+      partitioned: true,
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+      path: '/',
+    };
+  }
+
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: false,
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+    path: '/',
+  };
+}
+
+function safeTokenEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -202,15 +239,16 @@ if (!IS_VERCEL) {
 }
 
 function getSessionToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.substring(7).trim();
+    if (bearer) return bearer;
+  }
   if (req.cookies && req.cookies.canvrlab_session) {
     return req.cookies.canvrlab_session;
   }
   if (req.cookies && req.cookies.xivarlab_session) {
     return req.cookies.xivarlab_session;
-  }
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.substring(7).trim();
   }
   return null;
 }
@@ -221,6 +259,43 @@ async function getAuthenticatedUser(req: express.Request) {
   const sess = await sqlService.getSession(token);
   if (!sess) return null;
   return await sqlService.getUserById(sess.userId);
+}
+
+async function authorizeProjectAccess(
+  req: express.Request,
+  res: express.Response,
+  projectId: string
+): Promise<{ project: any; authUser: any; viaGuestToken: boolean } | null> {
+  const authUser = await getAuthenticatedUser(req);
+  const rawGuestToken =
+    (typeof req.headers['x-guest-token'] === 'string' ? req.headers['x-guest-token'] : '') ||
+    (typeof req.query.token === 'string' ? req.query.token : '') ||
+    (typeof req.body?.token === 'string' ? req.body.token : '');
+  const guestToken = rawGuestToken.trim();
+
+  const project = await sqlService.getProjectById(projectId);
+  if (!project) {
+    res.status(404).json({ success: false, error: 'Project not found' });
+    return null;
+  }
+
+  if (authUser) {
+    const owns = await sqlService.userOwnsProject(authUser.id, projectId);
+    if (owns) {
+      return { project, authUser, viaGuestToken: false };
+    }
+  }
+
+  if (guestToken && project.guest_token && safeTokenEquals(guestToken, project.guest_token)) {
+    return { project, authUser, viaGuestToken: true };
+  }
+
+  if (!authUser && !guestToken) {
+    res.status(401).json({ success: false, error: 'Authentication required to access this workspace project.' });
+  } else {
+    res.status(403).json({ success: false, error: 'Access denied: this project is locked to another user account.' });
+  }
+  return null;
 }
 
 // ==============================================================================
@@ -277,20 +352,36 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-app.get('/api/presence', (_req, res) => {
-  res.json({ success: true, onlineUsers: onlineUsersProvider() });
+app.get('/api/presence', async (req, res) => {
+  const authUser = await getAuthenticatedUser(req);
+  if (!authUser) {
+    return res.json({ success: true, onlineUsers: [] });
+  }
+  const safeUsers = onlineUsersProvider().map(({ email: _email, ...rest }) => rest);
+  res.json({ success: true, onlineUsers: safeUsers });
 });
 
 // ==============================================================================
-// 1. PROJECTS API (RELATIONAL SQL QUERIES)
+// 1. PROJECTS API (PER-USER LOCKED SQL WORKSPACE TABLES)
 // ==============================================================================
 
 app.get('/api/projects', async (req, res) => {
   try {
-    const token = req.query.token as string | undefined;
+    const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
     const query = req.query.q as string | undefined;
     const stage = req.query.stage as any;
-    const projects = await sqlService.getFullProjects(token, { query, approval_stage: stage });
+
+    if (token) {
+      const guestProject = await sqlService.getProjectByGuestToken(token);
+      return res.json({ success: true, projects: guestProject ? [guestProject] : [] });
+    }
+
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required to load projects.' });
+    }
+
+    const projects = await sqlService.getUserProjects(authUser.id, { query, approval_stage: stage });
     res.json({ success: true, projects });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -299,6 +390,11 @@ app.get('/api/projects', async (req, res) => {
 
 app.post('/api/projects', async (req, res) => {
   try {
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Please sign in to create a proofing project.' });
+    }
+
     const {
       title,
       client_name,
@@ -316,8 +412,6 @@ app.post('/api/projects', async (req, res) => {
     if (!title || !client_name || !client_email) {
       return res.status(400).json({ success: false, error: 'Title, client name, and email are required.' });
     }
-    const authUser = await getAuthenticatedUser(req);
-    const designerId = authUser?.id || 'usr_designer_1';
 
     const project = await sqlService.createProject({
       title: sanitizeInput(title),
@@ -332,7 +426,7 @@ app.post('/api/projects', async (req, res) => {
       category: sanitizeInput(category),
       media_type,
       tags,
-      designer_id: designerId,
+      designer_id: authUser.id,
     });
 
     res.status(201).json({ success: true, project });
@@ -344,11 +438,9 @@ app.post('/api/projects', async (req, res) => {
 
 app.get('/api/projects/:id', async (req, res) => {
   try {
-    const project = await sqlService.getProjectById(req.params.id);
-    if (!project) {
-      return res.status(404).json({ success: false, error: 'Project not found' });
-    }
-    res.json({ success: true, project });
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+    res.json({ success: true, project: access.project });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -368,8 +460,12 @@ app.get('/api/review/:token', async (req, res) => {
 
 app.patch('/api/projects/:id/stage', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { stage, actor } = req.body;
-    const updated = await sqlService.updateApprovalStage(req.params.id, stage, actor || 'User');
+    const actorName = sanitizeInput(actor) || access.authUser?.name || 'Reviewer';
+    const updated = await sqlService.updateApprovalStage(req.params.id, stage, actorName);
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Project not found' });
     }
@@ -379,8 +475,8 @@ app.patch('/api/projects/:id/stage', async (req, res) => {
       projectId: req.params.id,
       stage,
       project: updated,
-      actorName: actor || 'Reviewer',
-      message: `${actor || 'User'} reviewed "${updated.title}": Status updated to [${stage.replace('_', ' ').toUpperCase()}]`,
+      actorName,
+      message: `${actorName} reviewed "${updated.title}": Status updated to [${stage.replace('_', ' ').toUpperCase()}]`,
       timestamp: new Date().toISOString(),
     });
 
@@ -392,12 +488,15 @@ app.patch('/api/projects/:id/stage', async (req, res) => {
 
 app.patch('/api/projects/:id', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { client_name, client_company, client_email, client_phone, escrow_amount } = req.body;
     const updated = await sqlService.updateProjectReviewDetails(req.params.id, {
-      client_name,
-      client_company,
-      client_email,
-      client_phone,
+      client_name: client_name !== undefined ? sanitizeInput(client_name) : undefined,
+      client_company: client_company !== undefined ? sanitizeInput(client_company) : undefined,
+      client_email: client_email !== undefined ? String(client_email).toLowerCase().trim() : undefined,
+      client_phone: client_phone !== undefined ? sanitizeInput(client_phone) : undefined,
       escrow_amount,
     });
     if (!updated) {
@@ -411,6 +510,12 @@ app.patch('/api/projects/:id', async (req, res) => {
 
 app.post('/api/projects/:id/assets', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+    if (access.viaGuestToken) {
+      return res.status(403).json({ success: false, error: 'Only the project owner can upload new asset versions.' });
+    }
+
     const { file_url, file_name, changelog, media_type, metadata, actor } = req.body;
     if (!file_url || !file_name) {
       return res.status(400).json({ success: false, error: 'File data and file name are required.' });
@@ -422,7 +527,7 @@ app.post('/api/projects/:id/assets', async (req, res) => {
       changelog,
       media_type,
       metadata,
-      actor || 'Designer'
+      sanitizeInput(actor) || access.authUser?.name || 'Designer'
     );
     if (!newAsset) {
       return res.status(404).json({ success: false, error: 'Project not found' });
@@ -436,7 +541,13 @@ app.post('/api/projects/:id/assets', async (req, res) => {
 
 app.post('/api/projects/:id/assets/:assetId/activate', async (req, res) => {
   try {
-    const success = await sqlService.setActiveAsset(req.params.id, req.params.assetId);
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+    if (access.viaGuestToken) {
+      return res.status(403).json({ success: false, error: 'Only the project owner can switch the active asset version.' });
+    }
+
+    const success = await sqlService.setActiveAsset(req.params.id, req.params.assetId, access.authUser?.name || 'Designer');
     if (!success) {
       return res.status(404).json({ success: false, error: 'Project or Asset not found' });
     }
@@ -453,12 +564,15 @@ app.post('/api/projects/:id/assets/:assetId/activate', async (req, res) => {
 
 app.post('/api/projects/:id/assets/:assetId/pins', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { markup_type, coord_x, coord_y, box_width, box_height, freehand_path, category, priority, created_by, initial_message } = req.body;
     if (coord_x === undefined || coord_y === undefined || !initial_message) {
       return res.status(400).json({ success: false, error: 'Coordinates and feedback message are required.' });
     }
 
-    const cleanCreatedBy = sanitizeInput(created_by) || 'Client Reviewer';
+    const cleanCreatedBy = sanitizeInput(created_by) || access.authUser?.name || 'Client Reviewer';
     const cleanMessage = sanitizeInput(initial_message);
 
     const annotation = await sqlService.createAnnotation(req.params.id, req.params.assetId, {
@@ -499,8 +613,11 @@ app.post('/api/projects/:id/assets/:assetId/pins', async (req, res) => {
 
 app.patch('/api/projects/:id/pins/:annotationId/status', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { status, resolved_by } = req.body;
-    const cleanResolvedBy = sanitizeInput(resolved_by) || 'Reviewer';
+    const cleanResolvedBy = sanitizeInput(resolved_by) || access.authUser?.name || 'Reviewer';
     const ann = await sqlService.updateAnnotationStatus(req.params.id, req.params.annotationId, status, cleanResolvedBy);
     if (!ann) {
       return res.status(404).json({ success: false, error: 'Annotation not found' });
@@ -526,6 +643,9 @@ app.patch('/api/projects/:id/pins/:annotationId/status', async (req, res) => {
 
 app.patch('/api/projects/:id/pins/:annotationId', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { message, category, priority, coord_x, coord_y } = req.body;
     const ann = await sqlService.updateAnnotationDetails(req.params.id, req.params.annotationId, {
       message: message ? sanitizeInput(message) : undefined,
@@ -547,11 +667,14 @@ app.patch('/api/projects/:id/pins/:annotationId', async (req, res) => {
 
 app.post('/api/projects/:id/pins/:annotationId/comments', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { author_name, is_client, message } = req.body;
     if (!message) {
       return res.status(400).json({ success: false, error: 'Message cannot be empty.' });
     }
-    const cleanAuthor = sanitizeInput(author_name) || 'Guest';
+    const cleanAuthor = sanitizeInput(author_name) || access.authUser?.name || 'Guest';
     const cleanMessage = sanitizeInput(message);
 
     const comment = await sqlService.addComment(req.params.id, req.params.annotationId, {
@@ -584,7 +707,10 @@ app.post('/api/projects/:id/pins/:annotationId/comments', async (req, res) => {
 
 app.delete('/api/projects/:id/pins/:annotationId', async (req, res) => {
   try {
-    const deleted = await sqlService.deleteAnnotation(req.params.id, req.params.annotationId);
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
+    const deleted = await sqlService.deleteAnnotation(req.params.id, req.params.annotationId, access.authUser?.name || 'User');
     if (!deleted) {
       return res.status(404).json({ success: false, error: 'Annotation not found' });
     }
@@ -611,6 +737,9 @@ app.delete('/api/projects/:id/pins/:annotationId', async (req, res) => {
 
 app.post('/api/projects/:id/escrow/release', sensitiveRateLimiter, async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { signature, notes } = req.body;
     if (!signature) {
       return res.status(400).json({ success: false, error: 'Legal digital signature required.' });
@@ -645,6 +774,9 @@ app.post('/api/projects/:id/escrow/release', sensitiveRateLimiter, async (req, r
 
 app.post('/api/projects/:id/escrow/fund', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { amount, txHash } = req.body;
     const project = await sqlService.fundEscrow(req.params.id, Number(amount), txHash);
     if (!project) {
@@ -658,8 +790,11 @@ app.post('/api/projects/:id/escrow/fund', async (req, res) => {
 
 app.post('/api/projects/:id/escrow/dispute', async (req, res) => {
   try {
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+
     const { reason } = req.body;
-    const project = await sqlService.disputeEscrow(req.params.id, reason);
+    const project = await sqlService.disputeEscrow(req.params.id, sanitizeInput(reason));
     if (!project) {
       return res.status(404).json({ success: false, error: 'Project not found' });
     }
@@ -671,8 +806,12 @@ app.post('/api/projects/:id/escrow/dispute', async (req, res) => {
 
 app.get('/api/escrows', async (req, res) => {
   try {
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required to inspect escrow ledger.' });
+    }
     const projectId = req.query.projectId as string | undefined;
-    const transactions = await sqlService.getTransactions(projectId);
+    const transactions = await sqlService.getTransactionsForUser(authUser.id, projectId);
     const totalLocked = transactions
       .filter((e) => e.status === 'funded' || e.status === 'escrow_locked')
       .reduce((a, b) => a + b.amount, 0);
@@ -706,8 +845,10 @@ app.post('/api/banking/resolve', (req, res) => {
 app.get('/api/banking/accounts', async (req, res) => {
   try {
     const user = await getAuthenticatedUser(req);
-    const userId = user?.id || (req.query.userId as string) || 'usr_designer_1';
-    const accounts = await sqlService.getBankAccounts(userId);
+    if (!user) {
+      return res.status(401).json({ success: false, error: 'Authentication required to view payout bank accounts.' });
+    }
+    const accounts = await sqlService.getBankAccounts(user.id);
     res.json({ success: true, accounts });
   } catch (error: any) {
     console.error('[Bank Accounts Error]:', error);
@@ -717,17 +858,18 @@ app.get('/api/banking/accounts', async (req, res) => {
 
 app.post('/api/banking/accounts', sensitiveRateLimiter, async (req, res) => {
   try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({ success: false, error: 'Authentication required to link a bank account.' });
+    }
+
     const { account_number, bank_code, bank_name, account_name } = req.body;
     if (!account_number || !bank_code || !account_name) {
       return res.status(400).json({ success: false, error: 'Account number, bank code, and account name are required.' });
     }
 
-    const user = await getAuthenticatedUser(req);
-    const userId = user?.id || req.body.user_id || 'usr_designer_1';
-    const actorName = user?.name || 'Designer';
-
     const account = await sqlService.saveBankAccount({
-      userId,
+      userId: user.id,
       accountNumber: String(account_number).trim().slice(0, 10),
       bankCode: String(bank_code).trim().slice(0, 6),
       bankName: sanitizeInput(bank_name) || 'Commercial Bank',
@@ -736,8 +878,8 @@ app.post('/api/banking/accounts', sensitiveRateLimiter, async (req, res) => {
     });
 
     await sqlService.logAuditEvent({
-      userId,
-      actorName,
+      userId: user.id,
+      actorName: user.name,
       role: 'designer',
       eventType: 'bank.account_linked',
       description: `Linked verified settlement bank account: ${account.bank_name} - ${account.account_number} (${account.account_name}).`,
@@ -823,9 +965,13 @@ app.post('/api/webhooks/paystack', async (req, res) => {
 // 5. FORENSIC AUDIT LOGS & LIVE KPI METRICS
 // ==============================================================================
 
-app.get('/api/audit-logs', async (_req, res) => {
+app.get('/api/audit-logs', async (req, res) => {
   try {
-    const logs = await sqlService.getAuditLogs(100);
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required to inspect audit logs.' });
+    }
+    const logs = await sqlService.getAuditLogsForUser(authUser.id, 100);
     res.json({ success: true, logs });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -844,9 +990,13 @@ app.post('/api/analytics', async (req, res) => {
   }
 });
 
-app.get('/api/metrics', async (_req, res) => {
+app.get('/api/metrics', async (req, res) => {
   try {
-    const metrics = await sqlService.getLiveMetrics();
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required for workspace metrics.' });
+    }
+    const metrics = await sqlService.getLiveMetricsForUser(authUser.id);
     res.json({ success: true, metrics });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -859,9 +1009,10 @@ app.get('/api/metrics', async (_req, res) => {
 
 app.get('/api/projects/:id/assets/:assetId/watermark-overlay', async (req, res) => {
   try {
-    const project = await sqlService.getProjectById(req.params.id);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const asset = project.assets.find((a) => a.id === req.params.assetId);
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+    const project = access.project;
+    const asset = project.assets.find((a: any) => a.id === req.params.assetId);
     if (!asset) return res.status(404).json({ error: 'Asset not found' });
 
     const clientName = (req.query.reviewer as string) || project.client_name;
@@ -883,9 +1034,10 @@ app.get('/api/projects/:id/assets/:assetId/watermark-overlay', async (req, res) 
 
 app.post('/api/projects/:id/assets/:assetId/sign-download', sensitiveRateLimiter, async (req, res) => {
   try {
-    const project = await sqlService.getProjectById(req.params.id);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const asset = project.assets.find((a) => a.id === req.params.assetId);
+    const access = await authorizeProjectAccess(req, res, req.params.id);
+    if (!access) return;
+    const project = access.project;
+    const asset = project.assets.find((a: any) => a.id === req.params.assetId);
     if (!asset) return res.status(404).json({ error: 'Asset not found' });
 
     if (project.approval_stage !== 'approved' || project.escrow_status !== 'released') {
@@ -949,10 +1101,13 @@ app.get('/api/projects/:id/assets/:assetId/master-download', async (req, res) =>
 // 7. USER AUTHENTICATION & MULTI-USER SESSION CONTROLLER
 // ==============================================================================
 
-app.get('/api/users', async (_req, res) => {
+app.get('/api/users', async (req, res) => {
   try {
-    const users = await sqlService.getAllUsers();
-    res.json({ success: true, users });
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    res.json({ success: true, users: [sanitizeUser(user)] });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -964,7 +1119,8 @@ app.get('/api/auth/me', async (req, res) => {
     if (!user) {
       return res.status(401).json({ success: false, authenticated: false, error: 'No active session' });
     }
-    res.json({ success: true, authenticated: true, user });
+    await sqlService.ensureUserWorkspaceTable(user.id);
+    res.json({ success: true, authenticated: true, user: sanitizeUser(user) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -973,11 +1129,14 @@ app.get('/api/auth/me', async (req, res) => {
 app.post('/api/auth/register', authRateLimiter, async (req, res) => {
   try {
     const { name, email, password, role, company, avatar_url } = req.body;
-    if (!email || !name) {
-      return res.status(400).json({ success: false, error: 'Name and email are required.' });
+    if (!email || !name || !password || String(password).length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'Name, email, and a password of at least 6 characters are required.',
+      });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     const existing = await sqlService.getUserByEmail(cleanEmail);
     if (existing) {
       return res
@@ -985,19 +1144,20 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
         .json({ success: false, error: 'An account with this email address already exists. Please log in.' });
     }
 
-    const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const allowedRole = role === 'client' ? 'client' : 'designer';
+    const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const user = await sqlService.createUser({
       id: userId,
       name: sanitizeInput(name),
       email: cleanEmail,
-      password_hash: password ? hashPassword(password) : undefined,
-      role: role || 'designer',
-      company: sanitizeInput(company) || (role === 'designer' ? 'Creative Studio' : 'Client Organization'),
+      password_hash: hashPassword(String(password)),
+      role: allowedRole,
+      company: sanitizeInput(company) || (allowedRole === 'designer' ? 'Creative Studio' : 'Client Organization'),
       avatar_url: avatar_url || '',
       auth_provider: 'email',
     });
 
-    const token = `pm_sess_${Math.random().toString(36).substring(2, 12)}_${Date.now().toString(36)}`;
+    const token = crypto.randomBytes(32).toString('hex');
     const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
     const userAgent = req.headers['user-agent'] || 'Browser';
     await sqlService.createSession(user.id, token, ip, userAgent);
@@ -1012,10 +1172,11 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
       userAgent,
     });
 
-    res.cookie('canvrlab_session', token, COOKIE_SECURITY_CONFIG);
-    res.cookie('xivarlab_session', token, COOKIE_SECURITY_CONFIG);
+    const cookieCfg = getCookieConfig(req);
+    res.cookie('canvrlab_session', token, cookieCfg);
+    res.cookie('xivarlab_session', token, cookieCfg);
 
-    res.status(201).json({ success: true, user, token });
+    res.status(201).json({ success: true, user: sanitizeUser(user), token });
   } catch (error: any) {
     console.error('[Auth Register Error]:', error);
     const msg = error?.message || (typeof error === 'string' ? error : 'Internal registration failure');
@@ -1030,16 +1191,16 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
 app.post('/api/auth/login', authRateLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, error: 'Email is required.' });
+    if (!email || !password) {
+      return res.status(400).json({ success: false, error: 'Email and password are required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     let user = await sqlService.getUserByEmail(cleanEmail);
     let isAuthenticated = false;
 
     if (user && user.password_hash) {
-      isAuthenticated = verifyPassword(password || '', user.password_hash);
+      isAuthenticated = verifyPassword(String(password), user.password_hash);
     }
 
     let lastSbError: any = null;
@@ -1047,7 +1208,7 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
       try {
         const { data: sbData, error: sbError } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
-          password: password || '',
+          password: String(password),
         });
 
         if (sbError) {
@@ -1076,21 +1237,21 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
             sbUser.user_metadata?.name ||
             sbUser.email?.split('@')[0] ||
             'Studio Designer';
-          const resolvedRole = (sbUser.user_metadata?.role as any) || 'designer';
+          const resolvedRole = (sbUser.user_metadata?.role === 'client' ? 'client' : 'designer') as any;
 
           if (!user) {
             user = await sqlService.createUser({
               id: sbUser.id,
               name: resolvedName,
               email: cleanEmail,
-              password_hash: hashPassword(password),
+              password_hash: hashPassword(String(password)),
               role: resolvedRole,
               avatar_url: sbUser.user_metadata?.avatar_url || '',
               auth_provider: 'supabase',
             });
           } else {
             await sqlService.updateUser(user.id, {
-              password_hash: hashPassword(password),
+              password_hash: hashPassword(String(password)),
               name: resolvedName,
             });
             user = await sqlService.getUserByEmail(cleanEmail);
@@ -1100,55 +1261,6 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
       } catch (sbErr: any) {
         lastSbError = sbErr;
         console.warn('[Supabase Direct Auth Check Exception]:', sbErr);
-      }
-    }
-
-    if (!isAuthenticated && cleanEmail && password && password.length >= 3) {
-      try {
-        let sbUserId: string | null = null;
-        let avatarUrl = '';
-        let resolvedName = cleanEmail.split('@')[0];
-        resolvedName = resolvedName.charAt(0).toUpperCase() + resolvedName.slice(1);
-
-        if (supabase) {
-          const { data: signUpData } = await supabase.auth.signUp({
-            email: cleanEmail,
-            password: password,
-            options: {
-              data: {
-                full_name: resolvedName,
-                role: 'designer',
-              },
-            },
-          });
-          if (signUpData?.user) {
-            sbUserId = signUpData.user.id;
-            avatarUrl = signUpData.user.user_metadata?.avatar_url || '';
-          }
-        }
-
-        const userId = sbUserId || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-        if (!user) {
-          user = await sqlService.createUser({
-            id: userId,
-            name: resolvedName,
-            email: cleanEmail,
-            password_hash: hashPassword(password),
-            role: 'designer',
-            company: 'CanvrLab Creative Studio',
-            avatar_url: avatarUrl,
-            auth_provider: 'email',
-          });
-        } else {
-          await sqlService.updateUser(user.id, {
-            password_hash: hashPassword(password),
-          });
-          user = await sqlService.getUserByEmail(cleanEmail);
-        }
-
-        isAuthenticated = true;
-      } catch (autoRegErr) {
-        console.warn('[Auto-Provision Notice]:', autoRegErr);
       }
     }
 
@@ -1176,9 +1288,11 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
     const userAgent = req.headers['user-agent'] || 'Browser';
     const now = new Date().toISOString();
 
+    await sqlService.ensureUserWorkspaceTable(user.id);
+    await sqlService.backfillOwnerProjectsToVault(user.id);
     await sqlService.updateUser(user.id, { last_login_at: now });
 
-    const token = `pm_sess_${Math.random().toString(36).substring(2, 12)}_${Date.now().toString(36)}`;
+    const token = crypto.randomBytes(32).toString('hex');
     await sqlService.createSession(user.id, token, ip, userAgent);
 
     await sqlService.logAuditEvent({
@@ -1191,10 +1305,11 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
       userAgent,
     });
 
-    res.cookie('canvrlab_session', token, COOKIE_SECURITY_CONFIG);
-    res.cookie('xivarlab_session', token, COOKIE_SECURITY_CONFIG);
+    const cookieCfg = getCookieConfig(req);
+    res.cookie('canvrlab_session', token, cookieCfg);
+    res.cookie('xivarlab_session', token, cookieCfg);
 
-    res.json({ success: true, user: { ...user, last_login_at: now }, token });
+    res.json({ success: true, user: sanitizeUser({ ...user, last_login_at: now }), token });
   } catch (error: any) {
     console.error('[Auth Login Error]:', error);
     const msg = error?.message || (typeof error === 'string' ? error : 'Authentication service error');
@@ -1274,8 +1389,9 @@ app.post('/api/auth/logout', async (req, res) => {
       });
     }
 
-    res.clearCookie('canvrlab_session', { path: '/' });
-    res.clearCookie('xivarlab_session', { path: '/' });
+    const { maxAge: _maxAge, ...clearCfg } = getCookieConfig(req);
+    res.clearCookie('canvrlab_session', clearCfg);
+    res.clearCookie('xivarlab_session', clearCfg);
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (error: any) {
     console.error('[Auth Logout Error]:', error);
@@ -1285,30 +1401,54 @@ app.post('/api/auth/logout', async (req, res) => {
 
 app.post('/api/auth/google', authRateLimiter, async (req, res) => {
   try {
-    const { email, name, avatar_url, role } = req.body;
-    if (!email) {
+    const { email, name, avatar_url, role, access_token } = req.body;
+    let verifiedEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    let oauthVerified = false;
+
+    if (access_token && supabase) {
+      try {
+        const { data, error } = await supabase.auth.getUser(String(access_token));
+        if (!error && data?.user?.email) {
+          verifiedEmail = data.user.email.toLowerCase().trim();
+          oauthVerified = true;
+        }
+      } catch {
+        // Ignore verification exception
+      }
+    }
+
+    if (!verifiedEmail) {
       return res.status(400).json({ success: false, error: 'Email is required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
-    let user = await sqlService.getUserByEmail(cleanEmail);
+    const allowedRole = role === 'client' ? 'client' : 'designer';
+    let user = await sqlService.getUserByEmail(verifiedEmail);
 
     if (!user) {
-      const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       user = await sqlService.createUser({
         id: userId,
-        name: sanitizeInput(name) || cleanEmail.split('@')[0],
-        email: cleanEmail,
-        role: role || 'designer',
+        name: sanitizeInput(name) || verifiedEmail.split('@')[0],
+        email: verifiedEmail,
+        role: allowedRole,
         company: 'CanvrLab Studio',
         avatar_url: avatar_url || '',
         auth_provider: 'google',
       });
+    } else {
+      if (user.auth_provider === 'email' && user.password_hash && !oauthVerified) {
+        return res.status(403).json({
+          success: false,
+          error: 'This email account is protected by a password. Please sign in with your password.',
+        });
+      }
+      await sqlService.ensureUserWorkspaceTable(user.id);
+      await sqlService.backfillOwnerProjectsToVault(user.id);
     }
 
-    const token = `pm_sess_${Math.random().toString(36).substring(2, 12)}_${Date.now().toString(36)}`;
+    const token = crypto.randomBytes(32).toString('hex');
     const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
-    await sqlService.createSession(user.id, token, ip);
+    await sqlService.createSession(user.id, token, ip, req.headers['user-agent'] || 'Browser');
 
     await sqlService.logAuditEvent({
       userId: user.id,
@@ -1319,10 +1459,11 @@ app.post('/api/auth/google', authRateLimiter, async (req, res) => {
       ipAddress: ip,
     });
 
-    res.cookie('canvrlab_session', token, COOKIE_SECURITY_CONFIG);
-    res.cookie('xivarlab_session', token, COOKIE_SECURITY_CONFIG);
+    const cookieCfg = getCookieConfig(req);
+    res.cookie('canvrlab_session', token, cookieCfg);
+    res.cookie('xivarlab_session', token, cookieCfg);
 
-    res.json({ success: true, user, token });
+    res.json({ success: true, user: sanitizeUser(user), token });
   } catch (error: any) {
     console.error('[Auth SSO Error]:', error);
     res.status(500).json({ success: false, error: 'Authentication error. Please try again.' });
@@ -1331,22 +1472,42 @@ app.post('/api/auth/google', authRateLimiter, async (req, res) => {
 
 app.patch('/api/users/:id', async (req, res) => {
   try {
-    const updated = await sqlService.updateUser(req.params.id, req.body);
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    if (authUser.id !== req.params.id) {
+      return res.status(403).json({ success: false, error: 'Access denied: you may only update your own profile.' });
+    }
+
+    const safeUpdates: Record<string, any> = {};
+    if (req.body.name !== undefined) safeUpdates.name = sanitizeInput(req.body.name);
+    if (req.body.company !== undefined) safeUpdates.company = sanitizeInput(req.body.company);
+    if (req.body.avatar_url !== undefined) safeUpdates.avatar_url = String(req.body.avatar_url || '');
+
+    const updated = await sqlService.updateUser(req.params.id, safeUpdates);
     if (!updated) return res.status(404).json({ success: false, error: 'User not found' });
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: sanitizeUser(updated) });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
 
-app.post('/api/reset-demo', async (_req, res) => {
+app.post('/api/reset-demo', async (req, res) => {
   try {
-    await sqlService.resetToDemo(INITIAL_DATA);
-    const projects = await sqlService.getFullProjects();
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser) {
+      return res.status(401).json({ success: false, error: 'Authentication required to load a demo workspace.' });
+    }
+    const projects = await sqlService.resetUserDemoWorkspace(authUser.id, INITIAL_DATA);
     res.json({ success: true, projects });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ success: false, error: 'API endpoint not found.' });
 });
 
 export default app;

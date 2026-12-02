@@ -338,7 +338,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                       C
                     </div>
                     <span className="text-[11px] text-stone-400 font-mono">
-                      Commercial Client (Adebayo Ogunlesi) • Awaiting Review Session
+                      Awaiting Client Review Session
                     </span>
                   </div>
                 )}
@@ -614,7 +614,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
 
             <div className="max-w-md mx-auto">
               <h3 className="text-xl font-heading font-black tracking-tight">
-                No Projects Matching Filter
+                {projects.length === 0 ? 'No Proofing Projects Yet' : 'No Projects Matching Filter'}
               </h3>
               <p className={`text-xs mt-1.5 font-medium leading-relaxed ${
                 isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'
@@ -630,23 +630,14 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
               >
                 + Create a Proofing Project
               </button>
-
-              {(onLoadGoogleDemo) && (
-                <button
-                  onClick={onLoadGoogleDemo}
-                  className="px-4 py-2.5 rounded-2xl text-xs font-heading font-bold transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] bg-[#f97316] hover:bg-[#ea580c] text-white shadow-xs cursor-pointer"
-                >
-                  Load Lumina Demo Project
-                </button>
-              )}
             </div>
           </div>
         ) : viewMode === 'grid' ? (
           /* Projects Grid */
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {filteredProjects.map((project) => {
-              const activeAsset = project.assets.find((a) => a.is_active) || project.assets[0];
-              const openPins = activeAsset ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
+              const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
+              const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
               const resolvedPins = activeAsset ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
 
               return (
@@ -739,7 +730,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                             const membersList = Array.isArray(rawMembers) && rawMembers.length > 0
                               ? rawMembers
                               : [
-                                  { id: '1', name: (project as any).freelancer_name || (project as any).freelancerName || 'Elena Vance', role: 'designer' }
+                                  { id: '1', name: (project as any).freelancer_name || (project as any).freelancerName || 'Ola Faustina', role: 'designer' }
                                 ];
                             return membersList.slice(0, 5).map((m: any, idx: number) => (
                               <div 
@@ -829,8 +820,8 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
           /* Artistic Collage / Masonry Arrangement Style */
           <div className="columns-1 md:columns-2 lg:columns-3 gap-6 space-y-6">
             {filteredProjects.map((project, idx) => {
-              const activeAsset = project.assets.find((a) => a.is_active) || project.assets[0];
-              const openPins = activeAsset ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
+              const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
+              const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
               const resolvedPins = activeAsset ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
               // Varied heights for visual collage rhythm
               const heightClass = idx % 3 === 0 ? 'h-72 sm:h-80' : idx % 3 === 1 ? 'h-60 sm:h-64' : 'h-64 sm:h-72';
@@ -955,8 +946,8 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
           /* Compact Stream Row Arrangement Style */
           <div className="space-y-3">
             {filteredProjects.map((project) => {
-              const activeAsset = project.assets.find((a) => a.is_active) || project.assets[0];
-              const openPins = activeAsset ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
+              const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
+              const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
 
               return (
                 <div
@@ -1078,8 +1069,8 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                 </thead>
                 <tbody className="divide-y divide-stone-200 dark:divide-stone-800">
                   {filteredProjects.map((proj) => {
-                    const activeAsset = proj.assets.find((a) => a.is_active) || proj.assets[0];
-                    const openPins = activeAsset ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
+                    const activeAsset = (proj.assets || []).find((a) => a.is_active) || (proj.assets || [])[0];
+                    const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
 
                     return (
                       <tr 

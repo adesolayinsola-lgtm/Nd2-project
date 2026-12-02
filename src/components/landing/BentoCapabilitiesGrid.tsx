@@ -241,8 +241,8 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                   {/* Active Open Pushpin #2 */}
                   <PreviewPushPin pinNumber={2} status="in_progress" xPercent={58.4} yPercent={36.2} isSelected />
 
-                  {/* Live Collaborator Cursor: Joanna Doe */}
-                  <CollaboratorCursor name="Joanna Doe" xPercent={74} yPercent={24} color="#0284c7" />
+                  {/* Live Collaborator Cursor: Sophia Okon */}
+                  <CollaboratorCursor name="Sophia Okon" xPercent={74} yPercent={24} color="#0284c7" />
                 </div>
 
                 {/* Selected Pushpin Detail Bubble (Anchored at Pin #2) */}
@@ -260,7 +260,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                         #2
                       </span>
                       <div className="leading-tight">
-                        <span className="font-heading text-[10px] font-bold block">Joanna Doe</span>
+                        <span className="font-heading text-[10px] font-bold block">Sophia Okon</span>
                         <span className="text-[8px] font-mono opacity-75">(58.4%, 36.2%)</span>
                       </div>
                     </div>
@@ -274,7 +274,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                     Kerning calibrated +4px; verify baseline against 100px guide before sign-off.
                   </div>
                   <div className="flex items-center justify-between gap-1.5 mt-1.5 pt-1 border-t border-black/5 dark:border-white/5">
-                    <span className="text-[9px] opacity-60 font-mono">John Doe: Checking v2.4</span>
+                    <span className="text-[9px] opacity-60 font-mono">Emeka Nelson: Checking v2.4</span>
                     <span className="px-2 py-0.5 rounded bg-[#f97316] text-white font-bold text-[8px]">Reply</span>
                   </div>
                 </div>
@@ -285,7 +285,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                 isDark ? 'bg-[#18120c]/95 border-white/10 text-stone-300' : 'bg-white/95 border-stone-200 text-stone-700'
               }`}>
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span>Synced with John Doe &amp; Joanna Doe &bull; Precision coordinates active</span>
+                <span>Synced with Emeka Nelson &amp; Sophia Okon &bull; Precision coordinates active</span>
               </div>
             </div>
           </div>
@@ -356,7 +356,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                     </span>
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-heading font-bold text-white">Joanna Doe</span>
+                        <span className="text-[11px] font-heading font-bold text-white">Sophia Okon</span>
                         <span className="text-[9px] font-mono text-stone-300 font-bold">(58.4%, 36.2%)</span>
                       </div>
                       <span className="text-[8px] font-mono text-stone-300 opacity-80 block">Today at 10:14 AM</span>
@@ -393,7 +393,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                 <div className="p-2.5 space-y-2 text-[11px]">
                   <div className={`p-2 rounded-xl border ${isDark ? 'liquid-glass-card-dark' : 'liquid-glass-card'}`}>
                     <div className="flex items-center justify-between text-[10px] mb-0.5">
-                      <span className="font-heading font-bold">Joanna Doe</span>
+                      <span className="font-heading font-bold">Sophia Okon</span>
                       <span className="text-[8px] font-mono opacity-60">10:14 AM</span>
                     </div>
                     <p className="font-medium leading-snug text-[11px]">
@@ -403,7 +403,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
 
                   <div className={`p-2 rounded-xl border ml-2 ${isDark ? 'liquid-glass-card-dark' : 'liquid-glass-card'}`}>
                     <div className="flex items-center justify-between text-[10px] mb-0.5">
-                      <span className="font-heading font-bold text-[#f97316]">John Doe</span>
+                      <span className="font-heading font-bold text-[#f97316]">Emeka Nelson</span>
                       <span className="text-[8px] font-mono opacity-60">10:18 AM</span>
                     </div>
                     <p className="font-medium leading-snug text-[11px]">
@@ -436,7 +436,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                   <span className="w-4 h-4 rounded-full bg-emerald-600 text-white font-heading font-black text-[9px] flex items-center justify-center shrink-0">
                     #1
                   </span>
-                  <span className="font-heading font-bold truncate">Joanna Doe</span>
+                  <span className="font-heading font-bold truncate">Sophia Okon</span>
                   <span className="text-emerald-500 font-mono font-bold flex items-center gap-0.5 shrink-0">
                     <CheckCircle2 className="w-2.5 h-2.5" /> Resolved
                   </span>
@@ -483,7 +483,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                   Client Portal
                 </span>
                 <span className="truncate font-medium">
-                  Reviewer: <strong>Joanna Doe</strong>
+                  Reviewer: <strong>Sophia Okon</strong>
                 </span>
               </div>
               <div className="flex items-center gap-1 font-mono text-[9px] text-emerald-500 font-bold shrink-0">
@@ -521,7 +521,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
                     Lumina Brand Identity &amp; Spec
                   </div>
                   <p className={`text-[10px] mt-0.5 font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'}`}>
-                    Designer: <strong>John Doe</strong> &bull; Version v2.4
+                    Designer: <strong>Emeka Nelson</strong> &bull; Version v2.4
                   </p>
                 </div>
 
@@ -572,151 +572,190 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
           <div className="mt-6 space-y-3">
             {/* 1-to-1 Non-Interactive EscrowAuditModal Hero & Audit Record Snapshot */}
             <div
-              className={`rounded-[3px] border overflow-hidden shadow-md pointer-events-none select-none ${
-                isDark ? 'bg-[#120e0b] border-stone-800 text-[#f7f2eb]' : 'bg-white border-stone-200 text-[#1c1611]'
+              className={`rounded-md border overflow-hidden pointer-events-none select-none ${
+                isDark ? 'bg-[#120e0b] border-stone-800 text-[#f7f2eb]' : 'bg-white border-stone-300 text-stone-950'
               }`}
               aria-hidden="true"
             >
-              {/* Hero Card: Current Escrow Balance & Vault State */}
+              {/* Hero Summary: Current Escrow Balance & Vault State */}
               <div className={`p-4 sm:p-5 border-b ${
-                isDark ? 'bg-[#18120a] border-stone-800' : 'bg-stone-50 border-stone-200'
+                isDark ? 'bg-[#16110b] border-stone-800' : 'bg-stone-50 border-stone-300'
               }`}>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-mono font-extrabold uppercase tracking-wider text-[#f97316]">
-                        CURRENT ESCROW BALANCE &amp; VAULT STATE
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className={`text-[11px] font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5 ${
+                      isDark ? 'text-stone-300' : 'text-stone-700'
+                    }`}>
+                      <span className={`font-heading font-bold ${isDark ? 'text-[#fb923c]' : 'text-[#c2410c]'}`}>
+                        Current Escrow Balance
                       </span>
-                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-[3px] bg-emerald-500/10 text-emerald-500 font-bold border border-emerald-500/20">
-                        Paystack Escrow Custody
-                      </span>
+                      <span className="opacity-50" aria-hidden="true">&middot;</span>
+                      <span>Paystack Escrow Custody</span>
                     </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-2xl sm:text-3xl font-mono font-black tracking-tight text-amber-500 dark:text-amber-400">
+                    <div className="flex items-baseline gap-2.5">
+                      <span className={`text-2xl sm:text-3xl font-mono tabular-nums font-bold tracking-tight ${
+                        isDark ? 'text-white' : 'text-stone-950'
+                      }`}>
                         ₦250,000.00
                       </span>
-                      <span className="text-xs font-mono opacity-70 font-bold">($160.00 USD)</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] opacity-90">
-                      <span className="flex items-center gap-1">
-                        <Building2 className="w-3 h-3 text-stone-400" />
-                        <span>Client: <strong>Joanna Doe</strong> (Lumina Dynamics)</span>
+                      <span className={`text-xs font-mono tabular-nums font-medium ${
+                        isDark ? 'text-stone-300' : 'text-stone-700'
+                      }`}>
+                        ($160.00 USD)
                       </span>
-                      <span className="opacity-40">&bull;</span>
-                      <span>Creator: <strong>John Doe</strong></span>
+                    </div>
+                    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${
+                      isDark ? 'text-stone-300' : 'text-stone-700'
+                    }`}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Building2 className={`w-3 h-3 shrink-0 ${isDark ? 'text-stone-400' : 'text-stone-600'}`} />
+                        <span>Client: <strong className={`font-semibold ${isDark ? 'text-white' : 'text-stone-950'}`}>Sophia Okon</strong> (Lumina Dynamics)</span>
+                      </span>
+                      <span className="opacity-50" aria-hidden="true">&middot;</span>
+                      <span>Creator: <strong className={`font-semibold ${isDark ? 'text-white' : 'text-stone-950'}`}>Emeka Nelson</strong></span>
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-start sm:items-end gap-2 shrink-0">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[3px] bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-400 font-mono font-bold text-[10px]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      <span>VAULT SEALED &bull; FUNDS SECURED</span>
+                  <div className="flex flex-col items-start sm:items-end justify-between gap-2 shrink-0 sm:text-right">
+                    <div>
+                      <span className={`text-[10px] font-medium block ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
+                        Vault Verification State
+                      </span>
+                      <div className={`mt-0.5 inline-flex items-center gap-1.5 font-heading font-bold text-xs ${
+                        isDark ? 'text-amber-400' : 'text-amber-800'
+                      }`}>
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Locked in Escrow Custody</span>
+                      </div>
                     </div>
-                    <div className={`px-2.5 py-1 rounded-[3px] border font-mono text-[10px] font-bold flex items-center gap-1.5 ${
-                      isDark ? 'bg-[#100c08] border-stone-800 text-stone-300' : 'bg-white border-stone-200 text-stone-700'
+                    <div className={`px-2.5 py-1 rounded-md border font-mono text-[10px] font-medium flex items-center gap-1.5 ${
+                      isDark ? 'bg-[#100c08] border-stone-700 text-stone-200' : 'bg-white border-stone-300 text-stone-900'
                     }`}>
-                      <span>Hash: 0x7f3a91c2b8...</span>
-                      <Copy className="w-3 h-3 opacity-60" />
+                      <span>Ref: 0x7f3a91c2b8...</span>
+                      <Copy className="w-3 h-3 opacity-75" />
                     </div>
                   </div>
                 </div>
 
                 {/* 3-Step Milestone Escrow Lifecycle Tracker */}
-                <div className="mt-4 pt-4 border-t border-black/5 dark:border-white/10">
-                  <div className="text-[9px] font-mono font-bold uppercase tracking-wider opacity-60 mb-2">
-                    Milestone Escrow Lifecycle Tracker
+                <div className={`mt-4 pt-4 border-t ${isDark ? 'border-stone-800' : 'border-stone-300'}`}>
+                  <div className={`text-[10px] font-heading font-semibold mb-2.5 ${
+                    isDark ? 'text-stone-300' : 'text-stone-700'
+                  }`}>
+                    Milestone Escrow Lifecycle
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className={`p-2.5 rounded-[3px] border flex items-center gap-2.5 ${
-                      isDark ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    <div className={`p-2.5 rounded-md border flex items-center gap-2.5 ${
+                      isDark ? 'bg-[#120e0b] border-stone-800' : 'bg-white border-stone-300'
                     }`}>
-                      <div className="w-6 h-6 rounded-[3px] bg-emerald-500 text-white flex items-center justify-center shrink-0">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      <div className="w-6 h-6 rounded-md bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                       </div>
-                      <div>
-                        <div className="font-heading font-bold text-[11px]">1. Deposit Pre-Funded</div>
-                        <div className="text-[9px] font-mono opacity-80">₦250,000 Locked</div>
+                      <div className="min-w-0">
+                        <div className={`font-heading font-semibold text-[11px] truncate ${isDark ? 'text-white' : 'text-stone-950'}`}>
+                          1. Deposit Pre-Funded
+                        </div>
+                        <div className={`text-[10px] font-mono tabular-nums font-medium truncate ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
+                          ₦250,000 Locked
+                        </div>
                       </div>
                     </div>
 
-                    <div className={`p-2.5 rounded-[3px] border flex items-center gap-2.5 ${
-                      isDark ? 'bg-amber-950/20 border-amber-500/30 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-900'
+                    <div className={`p-2.5 rounded-md border flex items-center gap-2.5 ${
+                      isDark ? 'bg-[#120e0b] border-stone-800' : 'bg-white border-stone-300'
                     }`}>
-                      <div className="w-6 h-6 rounded-[3px] bg-amber-500 text-white flex items-center justify-center shrink-0">
+                      <div className="w-6 h-6 rounded-md bg-amber-700 text-white flex items-center justify-center shrink-0">
                         <Clock className="w-3.5 h-3.5" />
                       </div>
-                      <div>
-                        <div className="font-heading font-bold text-[11px]">2. Sub-Pixel Review</div>
-                        <div className="text-[9px] font-mono opacity-80">Pushpins Active</div>
+                      <div className="min-w-0">
+                        <div className={`font-heading font-semibold text-[11px] truncate ${isDark ? 'text-white' : 'text-stone-950'}`}>
+                          2. Sub-Pixel Review
+                        </div>
+                        <div className={`text-[10px] font-mono font-medium truncate ${isDark ? 'text-amber-400' : 'text-amber-800'}`}>
+                          Review in Progress
+                        </div>
                       </div>
                     </div>
 
-                    <div className={`p-2.5 rounded-[3px] border flex items-center gap-2.5 ${
-                      isDark ? 'bg-[#100c08] border-stone-800 text-stone-500' : 'bg-stone-100 border-stone-200 text-stone-500'
+                    <div className={`p-2.5 rounded-md border flex items-center gap-2.5 ${
+                      isDark ? 'bg-[#120e0b] border-stone-800' : 'bg-white border-stone-300'
                     }`}>
-                      <div className="w-6 h-6 rounded-[3px] bg-stone-300 dark:bg-stone-800 text-stone-600 dark:text-stone-400 flex items-center justify-center shrink-0 font-bold text-[11px]">
+                      <div className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 font-mono font-bold text-[11px] ${
+                        isDark ? 'bg-stone-800 text-stone-300' : 'bg-stone-200 text-stone-800'
+                      }`}>
                         3
                       </div>
-                      <div>
-                        <div className="font-heading font-bold text-[11px]">3. Bank Disbursement</div>
-                        <div className="text-[9px] font-mono opacity-80">Pending Joanna Doe</div>
+                      <div className="min-w-0">
+                        <div className={`font-heading font-semibold text-[11px] truncate ${isDark ? 'text-white' : 'text-stone-950'}`}>
+                          3. Bank Disbursement
+                        </div>
+                        <div className={`text-[10px] font-mono font-medium truncate ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
+                          Pending Sophia Okon
+                        </div>
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Cryptographic Transaction Audit Trail Sample Card */}
-              <div className="p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-heading font-black uppercase tracking-wider flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#f97316]" />
-                    <span>Cryptographic Transaction Audit Trail</span>
+              {/* Transaction Audit Trail Sample Row */}
+              <div className="p-4 space-y-3">
+                <div className={`flex items-center justify-between gap-2 pb-2 border-b text-[11px] ${
+                  isDark ? 'border-stone-800' : 'border-stone-300'
+                }`}>
+                  <span className={`font-heading font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-stone-950'}`}>
+                    <Layers className={`w-3.5 h-3.5 ${isDark ? 'text-[#fb923c]' : 'text-[#c2410c]'}`} />
+                    <span>Transaction Audit Trail</span>
                   </span>
-                  <div className={`p-0.5 rounded-[3px] border flex items-center gap-1 font-mono text-[9px] ${
-                    isDark ? 'bg-[#0f0c08] border-stone-800' : 'bg-stone-100 border-stone-200'
+                  <div className={`p-0.5 rounded-md border flex items-center gap-1 font-mono text-[10px] ${
+                    isDark ? 'bg-[#0f0c08] border-stone-800' : 'bg-stone-100 border-stone-300'
                   }`}>
-                    <span className="px-2 py-0.5 rounded-[2px] bg-[#f97316] text-white font-bold">All (2)</span>
-                    <span className="px-1.5 py-0.5 opacity-70">Deposits</span>
-                    <span className="px-1.5 py-0.5 opacity-70">Releases</span>
+                    <span className="px-2 py-0.5 rounded-sm bg-[#c2410c] text-white font-semibold">All (2)</span>
+                    <span className={`px-1.5 py-0.5 ${isDark ? 'text-stone-300' : 'text-stone-800'}`}>Deposits</span>
+                    <span className={`px-1.5 py-0.5 ${isDark ? 'text-stone-300' : 'text-stone-800'}`}>Releases</span>
                   </div>
                 </div>
 
-                <div className={`p-3 rounded-[3px] border space-y-2 ${
-                  isDark ? 'bg-[#181109] border-stone-800' : 'bg-stone-50 border-stone-200'
-                }`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="p-1 rounded-[3px] bg-amber-500/10 text-amber-500 border border-amber-500/30">
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className={`mt-0.5 p-1.5 rounded-md border shrink-0 ${
+                        isDark ? 'bg-stone-900 text-amber-400 border-stone-700' : 'bg-stone-100 text-amber-800 border-stone-300'
+                      }`}>
                         <Lock className="w-3 h-3" />
                       </span>
-                      <div>
-                        <div className="font-heading font-bold text-[11px] flex items-center gap-1.5">
+                      <div className="min-w-0">
+                        <div className={`font-heading font-bold text-[11px] flex flex-wrap items-center gap-x-1.5 ${
+                          isDark ? 'text-white' : 'text-stone-950'
+                        }`}>
                           <span>Escrow Pre-Funded Deposit</span>
-                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-[2px] bg-amber-500/15 text-amber-500 font-bold">
-                            VERIFIED IN VAULT
+                          <span className="opacity-50" aria-hidden="true">&middot;</span>
+                          <span className={`font-mono text-[10px] font-semibold ${
+                            isDark ? 'text-amber-400' : 'text-amber-800'
+                          }`}>
+                            Verified in Vault
                           </span>
                         </div>
-                        <p className="text-[10px] opacity-75">
-                          Funded by Joanna Doe for John Doe &bull; Lumina Brand Identity v2.4
+                        <p className={`text-[10px] mt-0.5 ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
+                          Funded by Sophia Okon for Emeka Nelson &middot; Lumina Brand Identity v2.4
                         </p>
                       </div>
                     </div>
-                    <div className="text-right font-mono shrink-0">
-                      <div className="font-black text-xs">₦250,000 NGN</div>
-                      <div className="text-[9px] opacity-60">Oct 12, 09:42 AM</div>
+                    <div className="text-right font-mono tabular-nums shrink-0">
+                      <div className={`font-bold text-xs ${isDark ? 'text-white' : 'text-stone-950'}`}>₦250,000 NGN</div>
+                      <div className={`text-[10px] ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>Oct 12, 09:42 AM</div>
                     </div>
                   </div>
 
-                  <div className={`px-2.5 py-1.5 rounded-[3px] font-mono text-[10px] flex items-center justify-between border ${
-                    isDark ? 'bg-[#100c08] border-stone-800 text-stone-300' : 'bg-white border-stone-200 text-stone-700'
+                  <div className={`pl-8 font-mono text-[10px] flex items-center justify-between gap-2 ${
+                    isDark ? 'text-stone-300' : 'text-stone-700'
                   }`}>
                     <span className="truncate">
-                      <span className="opacity-60 uppercase font-bold mr-1.5">Block Hash:</span>
-                      <span className="font-bold text-amber-500">0x7f3a91c2b840e12d99a4</span>
+                      <span className="mr-1.5">Block Hash:</span>
+                      <span className={`font-semibold ${isDark ? 'text-stone-100' : 'text-stone-950'}`}>0x7f3a91c2b840e12d99a4</span>
                     </span>
-                    <span className="text-[9px] opacity-80 shrink-0 ml-2">
-                      Signed: <strong>Joanna Doe</strong>
+                    <span className="shrink-0">
+                      Signed: <strong className={`font-semibold ${isDark ? 'text-stone-100' : 'text-stone-950'}`}>Sophia Okon</strong>
                     </span>
                   </div>
                 </div>
@@ -728,7 +767,7 @@ export const BentoCapabilitiesGrid: React.FC<BentoCapabilitiesGridProps> = ({
               {onOpenEscrowAudit && (
                 <button
                   onClick={onOpenEscrowAudit}
-                  className="px-3.5 py-1.5 rounded-[3px] font-heading font-bold text-xs text-white bg-[#f97316] hover:bg-[#ea580c] transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  className="px-4 py-2 rounded-md font-heading font-bold text-xs text-white bg-[#f97316] hover:bg-[#ea580c] transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <span>Inspect Escrow Vault Ledger</span>
                   <ArrowRight className="w-3.5 h-3.5" />

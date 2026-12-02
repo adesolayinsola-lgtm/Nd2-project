@@ -34,13 +34,13 @@ const RAW_LUMINA_LOGO_SVG = `
       <feDropShadow dx="0" dy="12" stdDeviation="24" flood-color="#000000" flood-opacity="0.06" />
     </filter>
     <linearGradient id="presetGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stopColor="#4f46e5" />
-      <stop offset="50%" stopColor="#06b6d4" />
-      <stop offset="100%" stopColor="#10b981" />
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="50%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#10b981" />
     </linearGradient>
     <linearGradient id="presetGrad2" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stopColor="#f97316" />
-      <stop offset="100%" stopColor="#ec4899" />
+      <stop offset="0%" stop-color="#f97316" />
+      <stop offset="100%" stop-color="#ec4899" />
     </linearGradient>
   </defs>
   <rect width="1100" height="750" fill="#ffffff" />
@@ -121,7 +121,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     const parsedAmount = escrowAmount.trim() === '' ? 500000 : Math.max(0, parseFloat(escrowAmount) || 0);
 
     const initialMembers: any[] = [
-      { id: 'tm_owner', name: 'Workspace Lead', email: 'lead@vancestudio.design', role: 'designer', status: 'online' }
+      { id: 'tm_owner', name: 'Workspace Lead', email: 'lead@faustinastudio.ng', role: 'designer', status: 'online' }
     ];
     if (clientName.trim()) {
       initialMembers.push({ id: 'tm_client', name: safeClientName, email: safeClientEmail, role: 'client', status: 'online' });
@@ -130,7 +130,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       initialMembers.push({
         id: `tm_${Date.now()}`,
         name: teamMemberName.trim(),
-        email: teamMemberEmail.trim() || 'member@vancestudio.design',
+        email: teamMemberEmail.trim() || 'member@faustinastudio.ng',
         role: 'collaborator',
         status: 'online'
       });
@@ -198,7 +198,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Enter project name (e.g. Acme Corp Rebrand)"
+                placeholder="Enter project name (e.g. Okoro Ventures Rebrand)"
                 className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
                   isDark
                     ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
@@ -347,7 +347,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <input
                 type="text"
-                placeholder="Team member name (e.g. Tobi Adeyemi)"
+                placeholder="Team member name (e.g. Jaga Kelvin)"
                 value={teamMemberName}
                 onChange={(e) => setTeamMemberName(e.target.value)}
                 className={`px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
@@ -356,7 +356,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               />
               <input
                 type="email"
-                placeholder="member@vancestudio.design"
+                placeholder="jaga@faustinastudio.ng"
                 value={teamMemberEmail}
                 onChange={(e) => setTeamMemberEmail(e.target.value)}
                 className={`px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
@@ -521,9 +521,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               onClick={() => {
                 setTitle('Lumina Dynamics - Visual Identity & Master Vector System');
                 setCategory('Brand Identity & Vector Design');
-                setClientName('Marcus Sterling');
-                setClientEmail('marcus@sterlingmedia.ng');
-                setClientCompany('Sterling Media & Partners');
+                setClientName('Steven Okoro');
+                setClientEmail('steven@okoromedia.ng');
+                setClientCompany('Okoro Ventures & Media');
                 setClientPhone('+234 802 345 6789');
                 setUploadedImageUrl(LUMINA_LOGO_SVG);
                 setUploadedFileName('Lumina_Brand_Master_Spec_v1.0.svg');

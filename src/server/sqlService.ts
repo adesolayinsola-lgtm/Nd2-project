@@ -9,6 +9,7 @@
  * All rights reserved © CanvrLab.
  */
 
+import crypto from 'crypto';
 import { getSqlDb, saveSqlDb } from './sql';
 import { 
   Project, 
@@ -85,15 +86,103 @@ export interface SqlTransaction {
 }
 
 function generateTxHash(): string {
-  const hex = '0123456789abcdef';
-  let hash = '0x';
-  for (let i = 0; i < 40; i++) {
-    hash += hex.charAt(Math.floor(Math.random() * hex.length));
+  return '0x' + crypto.randomBytes(20).toString('hex');
+}
+
+const VAULT_LOCK_SECRET =
+  process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+export function getUserVaultTableName(userId: string): string {
+  const safe = String(userId || '').replace(/[^a-zA-Z0-9_]/g, '_');
+  if (!safe || !/^[a-zA-Z0-9_]+$/.test(safe)) {
+    throw new Error('Invalid user identifier for workspace data table.');
   }
-  return hash;
+  return `user_vault_${safe}`;
+}
+
+function generateVaultLockHash(userId: string, projectId: string): string {
+  return crypto
+    .createHmac('sha256', VAULT_LOCK_SECRET)
+    .update(`${userId}:${projectId}`)
+    .digest('hex');
 }
 
 export const sqlService = {
+  // --- PER-USER LOCKED WORKSPACE TABLES ---
+  async ensureUserWorkspaceTable(userId: string): Promise<string> {
+    const db = await getSqlDb();
+    const tableName = getUserVaultTableName(userId);
+    db.run(`
+      CREATE TABLE IF NOT EXISTS "${tableName}" (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        owner_user_id TEXT NOT NULL,
+        access_role TEXT NOT NULL DEFAULT 'owner',
+        auth_lock_hash TEXT NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    saveSqlDb();
+    return tableName;
+  },
+
+  async lockProjectInUserVault(
+    userId: string,
+    projectId: string,
+    accessRole: 'owner' | 'collaborator' = 'owner'
+  ): Promise<void> {
+    const db = await getSqlDb();
+    const tableName = await this.ensureUserWorkspaceTable(userId);
+    const lockHash = generateVaultLockHash(userId, projectId);
+    db.run(
+      `INSERT OR REPLACE INTO "${tableName}" (project_id, owner_user_id, access_role, auth_lock_hash, created_at)
+       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      [projectId, userId, accessRole, lockHash]
+    );
+    saveSqlDb();
+  },
+
+  async backfillOwnerProjectsToVault(userId: string): Promise<void> {
+    const db = await getSqlDb();
+    const tableName = await this.ensureUserWorkspaceTable(userId);
+    const stmt = db.prepare('SELECT id FROM projects WHERE designer_id = ?');
+    stmt.bind([userId]);
+    const ownedIds: string[] = [];
+    while (stmt.step()) {
+      const row = stmt.getAsObject() as any;
+      if (row?.id) ownedIds.push(String(row.id));
+    }
+    stmt.free();
+
+    for (const projId of ownedIds) {
+      const lockHash = generateVaultLockHash(userId, projId);
+      db.run(
+        `INSERT OR IGNORE INTO "${tableName}" (project_id, owner_user_id, access_role, auth_lock_hash, created_at)
+         VALUES (?, ?, 'owner', ?, CURRENT_TIMESTAMP)`,
+        [projId, userId, lockHash]
+      );
+    }
+    if (ownedIds.length > 0) {
+      saveSqlDb();
+    }
+  },
+
+  async userOwnsProject(userId: string, projectId: string): Promise<boolean> {
+    if (!userId || !projectId) return false;
+    const db = await getSqlDb();
+    const tableName = await this.ensureUserWorkspaceTable(userId);
+    await this.backfillOwnerProjectsToVault(userId);
+
+    const stmt = db.prepare(
+      `SELECT p.id FROM projects p
+       INNER JOIN "${tableName}" v ON v.project_id = p.id
+       WHERE p.id = ? AND p.designer_id = ? AND v.owner_user_id = ?
+       LIMIT 1`
+    );
+    stmt.bind([projectId, userId, userId]);
+    const owns = stmt.step();
+    stmt.free();
+    return owns;
+  },
   // --- USERS & AUTH ---
   async getUserByEmail(email: string): Promise<User | null> {
     const db = await getSqlDb();
@@ -171,6 +260,7 @@ export const sqlService = {
         now
       ]
     );
+    await this.ensureUserWorkspaceTable(data.id);
     saveSqlDb();
     return {
       id: data.id,
@@ -195,11 +285,12 @@ export const sqlService = {
     const role = updates.role !== undefined ? updates.role : user.role;
     const company = updates.company !== undefined ? updates.company : user.company;
     const avatar_url = updates.avatar_url !== undefined ? updates.avatar_url : user.avatar_url;
+    const password_hash = updates.password_hash !== undefined ? updates.password_hash : user.password_hash;
     const last_login_at = updates.last_login_at !== undefined ? updates.last_login_at : user.last_login_at;
 
     db.run(
-      `UPDATE users SET name = ?, role = ?, company = ?, avatar_url = ?, last_login_at = ? WHERE id = ?`,
-      [name, role, company || null, avatar_url || null, last_login_at || null, id]
+      `UPDATE users SET name = ?, role = ?, company = ?, avatar_url = ?, password_hash = ?, last_login_at = ? WHERE id = ?`,
+      [name, role, company || null, avatar_url || null, password_hash || null, last_login_at || null, id]
     );
     saveSqlDb();
     return await this.getUserById(id);
@@ -329,6 +420,19 @@ export const sqlService = {
     return logs;
   },
 
+  async getAuditLogsForUser(userId: string, limit = 50): Promise<AuditLog[]> {
+    const db = await getSqlDb();
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 50, 500));
+    const stmt = db.prepare('SELECT * FROM audit_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?');
+    stmt.bind([userId, safeLimit]);
+    const logs: AuditLog[] = [];
+    while (stmt.step()) {
+      logs.push(stmt.getAsObject() as unknown as AuditLog);
+    }
+    stmt.free();
+    return logs;
+  },
+
   // --- ANALYTICS ---
   async trackAnalytics(eventName: string, userId?: string, projectId?: string, metadata?: any, ip?: string): Promise<void> {
     const db = await getSqlDb();
@@ -365,6 +469,80 @@ export const sqlService = {
 
     return {
       totalUsers: userCount,
+      totalProjects: projectCount,
+      completedProjects,
+      inReviewProjects,
+      changesRequested,
+      revenueSettled,
+      escrowCustody,
+      totalPins,
+      resolvedPins,
+      openPins,
+      resolutionRate,
+      analyticsEventCount: eventCount
+    };
+  },
+
+  async getLiveMetricsForUser(userId: string) {
+    const db = await getSqlDb();
+    const tableName = await this.ensureUserWorkspaceTable(userId);
+    await this.backfillOwnerProjectsToVault(userId);
+
+    const countScalar = (sql: string, params: any[]): number => {
+      const stmt = db.prepare(sql);
+      stmt.bind(params);
+      let val = 0;
+      if (stmt.step()) {
+        const row = stmt.getAsObject() as any;
+        val = Number(row.v || 0);
+      }
+      stmt.free();
+      return val;
+    };
+
+    const projectCount = countScalar(
+      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ?`,
+      [userId, userId]
+    );
+    const completedProjects = countScalar(
+      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'approved'`,
+      [userId, userId]
+    );
+    const inReviewProjects = countScalar(
+      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'awaiting_client_review'`,
+      [userId, userId]
+    );
+    const changesRequested = countScalar(
+      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'changes_requested'`,
+      [userId, userId]
+    );
+
+    const revenueSettled = countScalar(
+      `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id WHERE vlt.owner_user_id = ? AND t.status = 'released'`,
+      [userId]
+    );
+    const escrowCustody = countScalar(
+      `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id WHERE vlt.owner_user_id = ? AND t.status IN ('funded', 'escrow_locked')`,
+      [userId]
+    );
+
+    const totalPins = countScalar(
+      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ?`,
+      [userId]
+    );
+    const resolvedPins = countScalar(
+      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ? AND an.is_resolved = 1`,
+      [userId]
+    );
+    const openPins = totalPins - resolvedPins;
+    const resolutionRate = totalPins > 0 ? Math.round((resolvedPins / totalPins) * 100) : 100;
+    const eventCount = countScalar(
+      `SELECT COUNT(*) as v FROM analytics_events WHERE user_id = ?`,
+      [userId]
+    );
+
+    return {
+      totalUsers: 1,
       totalProjects: projectCount,
       completedProjects,
       inReviewProjects,
@@ -453,6 +631,37 @@ export const sqlService = {
       stmt.bind([projectId]);
     } else {
       stmt = db.prepare('SELECT * FROM transactions ORDER BY created_at DESC');
+    }
+    const list: SqlTransaction[] = [];
+    while (stmt.step()) {
+      list.push(stmt.getAsObject() as unknown as SqlTransaction);
+    }
+    stmt.free();
+    return list;
+  },
+
+  async getTransactionsForUser(userId: string, projectId?: string): Promise<SqlTransaction[]> {
+    const db = await getSqlDb();
+    const tableName = await this.ensureUserWorkspaceTable(userId);
+    await this.backfillOwnerProjectsToVault(userId);
+
+    let stmt;
+    if (projectId) {
+      stmt = db.prepare(
+        `SELECT t.* FROM transactions t
+         INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
+         WHERE vlt.owner_user_id = ? AND t.project_id = ?
+         ORDER BY t.created_at DESC`
+      );
+      stmt.bind([userId, projectId]);
+    } else {
+      stmt = db.prepare(
+        `SELECT t.* FROM transactions t
+         INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
+         WHERE vlt.owner_user_id = ?
+         ORDER BY t.created_at DESC`
+      );
+      stmt.bind([userId]);
     }
     const list: SqlTransaction[] = [];
     while (stmt.step()) {
@@ -559,6 +768,33 @@ export const sqlService = {
 
     const pStmt = db.prepare(query);
     pStmt.bind(params);
+    return this.hydrateProjectsFromStatement(db, pStmt, filters);
+  },
+
+  async getUserProjects(userId: string, filters?: AssetSearchFilters): Promise<Project[]> {
+    const db = await getSqlDb();
+    const tableName = await this.ensureUserWorkspaceTable(userId);
+    await this.backfillOwnerProjectsToVault(userId);
+
+    let query = `
+      SELECT p.* FROM projects p
+      INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id
+      WHERE p.designer_id = ? AND vlt.owner_user_id = ?
+    `;
+    const params: any[] = [userId, userId];
+
+    if (filters?.approval_stage && filters.approval_stage !== 'all') {
+      query += ' AND p.approval_stage = ?';
+      params.push(filters.approval_stage);
+    }
+    query += ' ORDER BY p.created_at DESC';
+
+    const pStmt = db.prepare(query);
+    pStmt.bind(params);
+    return this.hydrateProjectsFromStatement(db, pStmt, filters);
+  },
+
+  hydrateProjectsFromStatement(db: any, pStmt: any, filters?: AssetSearchFilters): Project[] {
     const projects: Project[] = [];
 
     while (pStmt.step()) {
@@ -637,7 +873,9 @@ export const sqlService = {
           parent_asset_id: aRow.parent_asset_id || undefined,
           file_name: aRow.file_name,
           media_type: aRow.media_type as MediaType,
-          preview_url: aRow.preview_url,
+          preview_url: typeof aRow.preview_url === 'string' && aRow.preview_url.startsWith('data:image/svg+xml')
+            ? aRow.preview_url.replace(/stopColor/g, 'stop-color')
+            : aRow.preview_url,
           watermarked_preview_url: aRow.watermarked_preview_url || undefined,
           master_vault_key: aRow.master_vault_key,
           version_number: Number(aRow.version_number),
@@ -721,7 +959,11 @@ export const sqlService = {
   },
 
   async insertFullProject(proj: Project): Promise<void> {
+    if (!proj.designer_id) {
+      throw new Error('Project owner (designer_id) is required.');
+    }
     const db = await getSqlDb();
+    await this.ensureUserWorkspaceTable(proj.designer_id);
     db.run(
       `INSERT OR REPLACE INTO projects (id, designer_id, title, category, client_name, client_email, client_company, client_phone, client_whatsapp, approval_stage, escrow_amount, escrow_status, guest_token, deadline, brief, escrow_tx_hash, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -816,11 +1058,12 @@ export const sqlService = {
     // Insert transactions
     for (const tx of proj.escrow_transactions) {
       db.run(
-        `INSERT OR REPLACE INTO transactions (id, project_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           tx.id,
           tx.project_id,
+          proj.designer_id,
           tx.amount,
           tx.currency,
           tx.status,
@@ -833,6 +1076,7 @@ export const sqlService = {
       );
     }
 
+    await this.lockProjectInUserVault(proj.designer_id, proj.id, 'owner');
     saveSqlDb();
   },
 
@@ -859,14 +1103,19 @@ export const sqlService = {
     category?: string;
     media_type?: MediaType;
     tags?: string[];
-    designer_id?: string;
+    designer_id: string;
   }): Promise<Project> {
+    if (!params.designer_id) {
+      throw new Error('Authenticated user ID is required to create a project.');
+    }
     const db = await getSqlDb();
     const id = `proj_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const guestToken = `pm_sec_${Math.random().toString(36).substring(2, 12)}${Date.now().toString(36)}`;
+    const guestToken = `pm_sec_${crypto.randomBytes(12).toString('hex')}`;
     const now = new Date().toISOString();
     const escrowAmount = Number(params.escrow_amount) || 0;
-    const designerId = params.designer_id || 'usr_designer_1';
+    const designerId = params.designer_id;
+
+    await this.ensureUserWorkspaceTable(designerId);
 
     db.run(
       `INSERT INTO projects (id, designer_id, title, category, client_name, client_email, client_company, approval_stage, escrow_amount, escrow_status, guest_token, deadline, brief, created_at, updated_at)
@@ -889,6 +1138,9 @@ export const sqlService = {
         now
       ]
     );
+
+    // Lock project exclusively inside this user's dedicated table
+    await this.lockProjectInUserVault(designerId, id, 'owner');
 
     // Initial asset
     const assetId = `asset_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -929,11 +1181,12 @@ export const sqlService = {
       const txId = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const txHash = generateTxHash();
       db.run(
-        `INSERT INTO transactions (id, project_id, amount, currency, status, tx_hash, client_name, notes, created_at, locked_at)
-         VALUES (?, ?, ?, 'NGN', 'funded', ?, ?, ?, ?, ?)`,
+        `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, client_name, notes, created_at, locked_at)
+         VALUES (?, ?, ?, ?, 'NGN', 'funded', ?, ?, ?, ?, ?)`,
         [
           txId,
           id,
+          designerId,
           escrowAmount,
           txHash,
           params.client_name,
@@ -959,6 +1212,8 @@ export const sqlService = {
 
   async updateApprovalStage(projectId: string, stage: ApprovalStage, actorName = 'User'): Promise<Project | null> {
     const db = await getSqlDb();
+    const project = await this.getProjectById(projectId);
+    if (!project) return null;
     const now = new Date().toISOString();
     db.run(
       `UPDATE projects SET approval_stage = ?, updated_at = ? WHERE id = ?`,
@@ -966,6 +1221,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName,
       role: 'client',
       eventType: 'stage.update',
@@ -1000,6 +1256,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName: newName || 'Client Reviewer',
       role: 'client',
       eventType: 'project.update_details',
@@ -1069,6 +1326,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName,
       role: 'designer',
       eventType: 'asset.upload',
@@ -1082,9 +1340,12 @@ export const sqlService = {
 
   async setActiveAsset(projectId: string, assetId: string, actorName = 'User'): Promise<boolean> {
     const db = await getSqlDb();
+    const project = await this.getProjectById(projectId);
+    if (!project) return false;
     db.run(`UPDATE assets SET is_active = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE project_id = ?`, [assetId, projectId]);
     
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName,
       role: 'system',
       eventType: 'asset.activate',
@@ -1157,6 +1418,7 @@ export const sqlService = {
     }
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName: createdBy,
       role: 'client',
       eventType: 'pin.create',
@@ -1176,6 +1438,8 @@ export const sqlService = {
     resolvedBy = 'Designer'
   ): Promise<Annotation | null> {
     const db = await getSqlDb();
+    const existingProj = await this.getProjectById(projectId);
+    if (!existingProj) return null;
     const now = new Date().toISOString();
     const isResolved = status === 'resolved' ? 1 : 0;
     const resolvedAt = status === 'resolved' ? now : null;
@@ -1186,6 +1450,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: existingProj.designer_id,
       actorName: resolvedBy,
       role: 'designer',
       eventType: 'pin.resolve',
@@ -1238,6 +1503,8 @@ export const sqlService = {
     data: { author_name: string; is_client: boolean; message: string }
   ): Promise<Comment | null> {
     const db = await getSqlDb();
+    const project = await this.getProjectById(projectId);
+    if (!project) return null;
     const id = `comm_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
 
@@ -1248,6 +1515,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName: data.author_name,
       role: data.is_client ? 'client' : 'designer',
       eventType: 'comment.add',
@@ -1301,7 +1569,9 @@ export const sqlService = {
       }
     }
     
+    const project = await this.getProjectById(projectId);
     await this.logAuditEvent({
+      userId: project?.designer_id,
       actorName,
       role: 'designer',
       eventType: 'pin.delete',
@@ -1333,11 +1603,12 @@ export const sqlService = {
 
     // 2. Insert transaction
     db.run(
-      `INSERT INTO transactions (id, project_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at, released_at)
-       VALUES (?, ?, ?, 'NGN', 'released', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, signature, client_name, notes, created_at, released_at)
+       VALUES (?, ?, ?, ?, 'NGN', 'released', ?, ?, ?, ?, ?, ?)`,
       [
         txId,
         projectId,
+        project.designer_id,
         project.escrow_amount,
         txHash,
         data.signature,
@@ -1349,6 +1620,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName: project.client_name || actorName,
       role: 'client',
       eventType: 'escrow.release',
@@ -1387,12 +1659,13 @@ export const sqlService = {
     );
 
     db.run(
-      `INSERT INTO transactions (id, project_id, amount, currency, status, tx_hash, client_name, notes, created_at, locked_at)
-       VALUES (?, ?, ?, 'NGN', 'funded', ?, ?, 'Milestone escrow deposit funded.', ?, ?)`,
-      [txId, projectId, amount, hash, project.client_name, now, now]
+      `INSERT INTO transactions (id, project_id, user_id, amount, currency, status, tx_hash, client_name, notes, created_at, locked_at)
+       VALUES (?, ?, ?, ?, 'NGN', 'funded', ?, ?, 'Milestone escrow deposit funded.', ?, ?)`,
+      [txId, projectId, project.designer_id, amount, hash, project.client_name, now, now]
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName,
       role: 'client',
       eventType: 'escrow.fund',
@@ -1405,6 +1678,8 @@ export const sqlService = {
 
   async disputeEscrow(projectId: string, reason?: string, actorName = 'Client'): Promise<Project | null> {
     const db = await getSqlDb();
+    const project = await this.getProjectById(projectId);
+    if (!project) return null;
     const now = new Date().toISOString();
 
     db.run(
@@ -1413,6 +1688,7 @@ export const sqlService = {
     );
 
     await this.logAuditEvent({
+      userId: project.designer_id,
       actorName,
       role: 'client',
       eventType: 'escrow.dispute',
@@ -1425,99 +1701,122 @@ export const sqlService = {
 
   async seedInitialDataIfEmpty(initialData: { users: User[]; projects: Project[] }): Promise<void> {
     const db = await getSqlDb();
-    const res = db.exec('SELECT COUNT(*) as count FROM users');
-    const count = (res[0]?.values[0][0] as number) || 0;
-    if (count > 0) return;
+    const userRes = db.exec('SELECT COUNT(*) as count FROM users');
+    const userCount = (userRes[0]?.values[0][0] as number) || 0;
+    const projRes = db.exec('SELECT COUNT(*) as count FROM projects');
+    const projCount = (projRes[0]?.values[0][0] as number) || 0;
 
-    console.log('[SQL Database] Seeding initial enterprise schema records into SQLite...');
+    if (userCount > 0) {
+      // Ensure every existing user has their own locked workspace table initialized
+      const users = await this.getAllUsers();
+      for (const u of users) {
+        await this.ensureUserWorkspaceTable(u.id);
+        await this.backfillOwnerProjectsToVault(u.id);
+      }
+      return;
+    }
 
-    // Seed users
+    console.log('[SQL Database] Initializing user accounts & per-user vault tables...');
+
     for (const u of initialData.users) {
-      await this.createUser({
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        password_hash: 'hashed_password_canvrlab',
-        role: u.role,
-        company: u.company,
-        avatar_url: u.avatar_url,
-        auth_provider: u.auth_provider || 'email'
+      const existing = await this.getUserById(u.id);
+      const existingEmail = existing || (await this.getUserByEmail(u.email));
+      if (!existingEmail) {
+        await this.createUser({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          password_hash: 'hashed_password_canvrlab',
+          role: u.role,
+          company: u.company,
+          avatar_url: u.avatar_url,
+          auth_provider: u.auth_provider || 'email'
+        });
+      } else {
+        await this.ensureUserWorkspaceTable(existingEmail.id);
+      }
+    }
+
+    if (projCount === 0) {
+      // Seed demo showcase project strictly into demo designer usr_designer_1's vault
+      for (const p of initialData.projects) {
+        await this.insertFullProject(p);
+      }
+
+      await this.saveBankAccount({
+        userId: 'usr_designer_1',
+        accountNumber: '0123456789',
+        bankCode: '058',
+        bankName: 'Guaranty Trust Bank (GTBank)',
+        accountName: 'Otuyelu Adeyiyinsola',
+        recipientCode: 'RCP_GTB_OTUYELU',
+        isVerified: true
+      });
+
+      await this.logAuditEvent({
+        userId: 'usr_designer_1',
+        actorName: 'Lead Designer',
+        role: 'designer',
+        eventType: 'workspace.init',
+        description: 'Initialized CanvrLab studio workspace and uploaded Lumina Dynamics Brand Master Spec v1.0.',
+        ipAddress: '197.210.53.42'
       });
     }
 
-    // Seed projects
-    for (const p of initialData.projects) {
-      await this.insertFullProject(p);
-    }
-
-    // Seed verified bank account for designer
-    await this.saveBankAccount({
-      userId: 'usr_designer_1',
-      accountNumber: '0123456789',
-      bankCode: '058',
-      bankName: 'Guaranty Trust Bank (GTBank)',
-      accountName: 'Otuyelu Adeyiyinsola',
-      recipientCode: 'RCP_GTB_OTUYELU',
-      isVerified: true
-    });
-
-    // Seed authentic forensic audit logs
-    const now = new Date();
-    const tMinus1 = new Date(now.getTime() - 45 * 60 * 1000).toISOString();
-    const tMinus2 = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
-    const tMinus3 = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
-
-    await this.logAuditEvent({
-      userId: 'usr_designer_1',
-      actorName: 'Lead Designer',
-      role: 'designer',
-      eventType: 'workspace.init',
-      description: 'Initialized CanvrLab enterprise studio workspace and uploaded Lumina Dynamics Brand Master Spec v1.0.',
-      ipAddress: '197.210.53.42'
-    });
-
-    await this.logAuditEvent({
-      userId: 'usr_client_1',
-      actorName: 'Marcus Sterling',
-      role: 'client',
-      eventType: 'auth.login',
-      description: 'Signed in via authenticated guest token [pm_sec_lumina88x].',
-      ipAddress: '102.89.34.12'
-    });
-
-    await this.logAuditEvent({
-      userId: 'usr_client_1',
-      actorName: 'Tunde Balogun',
-      role: 'client',
-      eventType: 'pin.create',
-      description: 'Attached pushpin feedback on letter kerning optical alignment.',
-      ipAddress: '102.89.34.12'
-    });
-
-    await this.logAuditEvent({
-      actorName: 'Paystack Escrow Vault',
-      role: 'system',
-      eventType: 'escrow.lock',
-      description: '₦100,000 NGN secured in cryptographic milestone escrow custody.'
-    });
-
     saveSqlDb();
-    console.log('[SQL Database] Enterprise records seeded successfully into /data/canvrlab.sqlite.');
+  },
+
+  async resetUserDemoWorkspace(userId: string, initialData: { projects: Project[] }): Promise<Project[]> {
+    const template = initialData.projects[0];
+    if (!template) return [];
+
+    await this.ensureUserWorkspaceTable(userId);
+    const suffix = `${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    const newProjectId = `proj_demo_${suffix}`;
+
+    const cloned: Project = {
+      ...JSON.parse(JSON.stringify(template)),
+      id: newProjectId,
+      designer_id: userId,
+      guest_token: `pm_sec_${crypto.randomBytes(10).toString('hex')}`,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    cloned.assets = (cloned.assets || []).map((asset: Asset, aIdx: number) => {
+      const newAssetId = `asset_${suffix}_${aIdx}`;
+      return {
+        ...asset,
+        id: newAssetId,
+        project_id: newProjectId,
+        annotations: (asset.annotations || []).map((ann: Annotation, pIdx: number) => {
+          const newAnnId = `ann_${suffix}_${aIdx}_${pIdx}`;
+          return {
+            ...ann,
+            id: newAnnId,
+            asset_id: newAssetId,
+            comments: (ann.comments || []).map((comm: Comment, cIdx: number) => ({
+              ...comm,
+              id: `comm_${suffix}_${aIdx}_${pIdx}_${cIdx}`,
+              annotation_id: newAnnId,
+            })),
+          };
+        }),
+      };
+    });
+
+    cloned.escrow_transactions = (cloned.escrow_transactions || []).map((tx: EscrowTransaction, tIdx: number) => ({
+      ...tx,
+      id: `tx_${suffix}_${tIdx}`,
+      project_id: newProjectId,
+      tx_hash: generateTxHash(),
+    }));
+
+    await this.insertFullProject(cloned);
+    return await this.getUserProjects(userId);
   },
 
   async resetToDemo(initialData: { users: User[]; projects: Project[] }): Promise<void> {
-    const db = await getSqlDb();
-    db.run('DELETE FROM comments');
-    db.run('DELETE FROM annotations');
-    db.run('DELETE FROM assets');
-    db.run('DELETE FROM transactions');
-    db.run('DELETE FROM bank_accounts');
-    db.run('DELETE FROM analytics_events');
-    db.run('DELETE FROM audit_logs');
-    db.run('DELETE FROM sessions');
-    db.run('DELETE FROM projects');
-    db.run('DELETE FROM users');
-    saveSqlDb();
     await this.seedInitialDataIfEmpty(initialData);
   }
 };

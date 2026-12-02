@@ -3,17 +3,17 @@ import { ProofProject, UserProfile } from '../types/proofing';
 export const DEFAULT_USERS: { freelancer: UserProfile; client: UserProfile } = {
   freelancer: {
     id: 'user_freelancer_1',
-    name: 'Elena Vance',
+    name: 'Ola Faustina',
     role: 'freelancer',
-    email: 'elena@vancestudio.design',
-    company: 'Vance Design Studio',
+    email: 'ola@faustinastudio.ng',
+    company: 'Faustina Design Studio',
     avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=256&q=80',
   },
   client: {
     id: 'user_client_1',
-    name: 'Marcus Sterling',
+    name: 'Steven Okoro',
     role: 'client',
-    email: 'm.sterling@lumina.io',
+    email: 'steven@okoromedia.ng',
     company: 'Lumina Technologies & Brands',
     avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=256&q=80',
   },
@@ -320,11 +320,11 @@ export const INITIAL_PROJECTS: ProofProject[] = [
     id: 'proj_aetheria_packaging',
     title: 'Aetheria Botanicals - Luxury Skincare Packaging & Bottle Spec',
     category: 'Packaging & Identity',
-    clientName: 'Marcus Sterling',
-    clientEmail: 'm.sterling@lumina.io',
+    clientName: 'Steven Okoro',
+    clientEmail: 'steven@okoromedia.ng',
     clientCompany: 'Lumina Technologies & Brands',
-    freelancerName: 'Elena Vance',
-    freelancerEmail: 'elena@vancestudio.design',
+    freelancerName: 'Ola Faustina',
+    freelancerEmail: 'ola@faustinastudio.ng',
     createdAt: '2026-10-02T10:00:00Z',
     deadline: '2026-10-15T18:00:00Z',
     status: 'in_review',
@@ -335,8 +335,8 @@ export const INITIAL_PROJECTS: ProofProject[] = [
     teamMembers: [
       {
         id: 'tm_1',
-        name: 'Elena Vance',
-        email: 'elena@vancestudio.design',
+        name: 'Ola Faustina',
+        email: 'ola@faustinastudio.ng',
         role: 'lead_designer',
         status: 'online',
         joinedAt: '2026-10-02T10:00:00Z',
@@ -344,8 +344,8 @@ export const INITIAL_PROJECTS: ProofProject[] = [
       },
       {
         id: 'tm_2',
-        name: 'Marcus Sterling',
-        email: 'm.sterling@lumina.io',
+        name: 'Steven Okoro',
+        email: 'steven@okoromedia.ng',
         role: 'client',
         status: 'online',
         joinedAt: '2026-10-02T10:30:00Z',
@@ -353,8 +353,8 @@ export const INITIAL_PROJECTS: ProofProject[] = [
       },
       {
         id: 'tm_3',
-        name: 'Tobi Adeyemi',
-        email: 'tobi@vancestudio.design',
+        name: 'Jaga Kelvin',
+        email: 'jaga@faustinastudio.ng',
         role: 'art_director',
         status: 'online',
         joinedAt: '2026-10-03T09:00:00Z',
@@ -363,7 +363,7 @@ export const INITIAL_PROJECTS: ProofProject[] = [
       {
         id: 'tm_4',
         name: 'Amara Okafor',
-        email: 'amara@vancestudio.design',
+        email: 'amara@faustinastudio.ng',
         role: 'copywriter',
         status: 'offline',
         joinedAt: '2026-10-04T12:00:00Z',
@@ -373,21 +373,21 @@ export const INITIAL_PROJECTS: ProofProject[] = [
     activityLog: [
       {
         id: 'act_1',
-        actor: 'Elena Vance',
+        actor: 'Ola Faustina',
         actorRole: 'freelancer',
         action: 'Uploaded Version 1 draft',
         timestamp: '2026-10-02T10:15:00Z',
       },
       {
         id: 'act_2',
-        actor: 'Marcus Sterling',
+        actor: 'Steven Okoro',
         actorRole: 'client',
         action: 'Placed 3 red pins requesting foil enlargement and EU volume fix',
         timestamp: '2026-10-03T14:30:00Z',
       },
       {
         id: 'act_3',
-        actor: 'Elena Vance',
+        actor: 'Ola Faustina',
         actorRole: 'freelancer',
         action: 'Uploaded Version 2 with updated dieline & foil weight',
         timestamp: '2026-10-05T09:20:00Z',
@@ -402,7 +402,7 @@ export const INITIAL_PROJECTS: ProofProject[] = [
         fileSize: '4.2 MB',
         dimensions: { width: 1200, height: 850 },
         uploadedAt: '2026-10-02T10:15:00Z',
-        uploadedBy: 'Elena Vance',
+        uploadedBy: 'Ola Faustina',
         changeLog: 'Initial high-fidelity artwork and dieline setup.',
         pins: [
           {
@@ -459,7 +459,7 @@ export const INITIAL_PROJECTS: ProofProject[] = [
         fileSize: '4.4 MB',
         dimensions: { width: 1200, height: 850 },
         uploadedAt: '2026-10-05T09:20:00Z',
-        uploadedBy: 'Elena Vance',
+        uploadedBy: 'Ola Faustina',
         changeLog: 'Emblem stroke thickened, added estimated symbol (℮), improved contrast on ingredient matrix.',
         pins: [
           {
@@ -503,11 +503,11 @@ export const INITIAL_PROJECTS: ProofProject[] = [
     id: 'proj_pulsemetrics_ui',
     title: 'PulseMetrics - SaaS Analytics Executive Dashboard UI',
     category: 'Product & UI Design',
-    clientName: 'Sarah Lin',
-    clientEmail: 'sarah.lin@pulsemetrics.io',
+    clientName: 'Sophia Okon',
+    clientEmail: 'sophia@pulsemetrics.ng',
     clientCompany: 'PulseMetrics Systems',
-    freelancerName: 'Elena Vance',
-    freelancerEmail: 'elena@vancestudio.design',
+    freelancerName: 'Ola Faustina',
+    freelancerEmail: 'ola@faustinastudio.ng',
     createdAt: '2026-10-04T08:00:00Z',
     deadline: '2026-10-18T17:00:00Z',
     status: 'in_review',
@@ -518,8 +518,8 @@ export const INITIAL_PROJECTS: ProofProject[] = [
     teamMembers: [
       {
         id: 'tm_p1',
-        name: 'Elena Vance',
-        email: 'elena@vancestudio.design',
+        name: 'Ola Faustina',
+        email: 'ola@faustinastudio.ng',
         role: 'lead_designer',
         status: 'online',
         joinedAt: '2026-10-04T08:00:00Z',
@@ -527,8 +527,8 @@ export const INITIAL_PROJECTS: ProofProject[] = [
       },
       {
         id: 'tm_p2',
-        name: 'Sarah Lin',
-        email: 'sarah.lin@pulsemetrics.io',
+        name: 'Sophia Okon',
+        email: 'sophia@pulsemetrics.ng',
         role: 'client',
         status: 'online',
         joinedAt: '2026-10-04T08:15:00Z',
@@ -536,8 +536,8 @@ export const INITIAL_PROJECTS: ProofProject[] = [
       },
       {
         id: 'tm_p3',
-        name: 'David Chen',
-        email: 'david@pulsemetrics.io',
+        name: 'Mathew Epon',
+        email: 'mathew@pulsemetrics.ng',
         role: 'collaborator',
         status: 'offline',
         joinedAt: '2026-10-04T09:00:00Z',
@@ -547,7 +547,7 @@ export const INITIAL_PROJECTS: ProofProject[] = [
     activityLog: [
       {
         id: 'act_p1',
-        actor: 'Elena Vance',
+        actor: 'Ola Faustina',
         actorRole: 'freelancer',
         action: 'Uploaded initial concept draft v1',
         timestamp: '2026-10-04T08:30:00Z',
@@ -562,7 +562,7 @@ export const INITIAL_PROJECTS: ProofProject[] = [
         fileSize: '3.1 MB',
         dimensions: { width: 1200, height: 800 },
         uploadedAt: '2026-10-04T08:30:00Z',
-        uploadedBy: 'Elena Vance',
+        uploadedBy: 'Ola Faustina',
         changeLog: 'First draft of dark mode analytics dashboard.',
         pins: [
           {
@@ -576,9 +576,9 @@ export const INITIAL_PROJECTS: ProofProject[] = [
             status: 'open',
             author: {
               id: 'user_client_sarah',
-              name: 'Sarah Lin',
+              name: 'Sophia Okon',
               role: 'client',
-              email: 'sarah.lin@pulsemetrics.io',
+              email: 'sophia@pulsemetrics.ng',
               company: 'PulseMetrics Systems',
             },
             createdAt: '2026-10-04T12:00:00Z',
@@ -595,9 +595,9 @@ export const INITIAL_PROJECTS: ProofProject[] = [
             status: 'open',
             author: {
               id: 'user_client_sarah',
-              name: 'Sarah Lin',
+              name: 'Sophia Okon',
               role: 'client',
-              email: 'sarah.lin@pulsemetrics.io',
+              email: 'sophia@pulsemetrics.ng',
               company: 'PulseMetrics Systems',
             },
             createdAt: '2026-10-04T12:15:00Z',
