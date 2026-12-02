@@ -1729,11 +1729,6 @@ export const sqlService = {
     const projCount = Number(projRow?.c || 0);
 
     if (userCount > 0) {
-      const users = await this.getAllUsers();
-      for (const u of users) {
-        await this.ensureUserWorkspaceTable(u.id);
-        await this.backfillOwnerProjectsToVault(u.id);
-      }
       return;
     }
 

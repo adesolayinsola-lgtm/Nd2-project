@@ -431,14 +431,46 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
       await pool.query(pgSql, params);
     },
     async executeDdl(ddlSql: string): Promise<void> {
-      try {
-        await pool.query(ddlSql);
-      } catch (err: any) {
-        // Ignore harmless concurrent CREATE TABLE IF NOT EXISTS race on pg_type
-        if (err?.code === '23505' || err?.code === '42P07') {
-          return;
+      const statements: string[] = [];
+      let current = '';
+      let inSingle = false;
+      for (let i = 0; i < ddlSql.length; i++) {
+        const ch = ddlSql[i];
+        if (!inSingle && ch === '-' && ddlSql[i + 1] === '-') {
+          while (i < ddlSql.length && ddlSql[i] !== '\n') i++;
+          continue;
         }
-        throw err;
+        if (ch === "'") {
+          current += ch;
+          if (inSingle && ddlSql[i + 1] === "'") {
+            current += "'";
+            i++;
+          } else {
+            inSingle = !inSingle;
+          }
+          continue;
+        }
+        if (ch === ';' && !inSingle) {
+          const stmt = current.trim();
+          if (stmt) statements.push(stmt);
+          current = '';
+          continue;
+        }
+        current += ch;
+      }
+      const tail = current.trim();
+      if (tail) statements.push(tail);
+
+      for (const stmt of statements) {
+        try {
+          await pool.query(stmt);
+        } catch (err: any) {
+          // Ignore harmless concurrent CREATE TABLE/INDEX IF NOT EXISTS races
+          if (err?.code === '23505' || err?.code === '42P07' || err?.code === '42710') {
+            continue;
+          }
+          throw err;
+        }
       }
     },
     save() {

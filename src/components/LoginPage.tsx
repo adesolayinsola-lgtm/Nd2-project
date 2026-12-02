@@ -146,7 +146,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const msg = err.message || 'Authentication failed. Please verify your credentials.';
       if (msg.toLowerCase().includes('already exists') || msg.toLowerCase().includes('already registered')) {
         setErrorMsg('An account with this email already exists. Please sign in instead.');
-      } else if (msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('credentials')) {
+      } else if (
+        msg.toLowerCase().includes('invalid email or password') ||
+        msg.toLowerCase().includes('invalid login credentials') ||
+        msg.toLowerCase().includes('invalid_grant')
+      ) {
         setErrorMsg('Invalid email or password. Please verify and try again.');
       } else {
         setErrorMsg(msg);

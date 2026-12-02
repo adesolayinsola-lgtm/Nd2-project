@@ -90,13 +90,24 @@ interface RateLimitRecord {
 }
 const rateLimitMap = new Map<string, RateLimitRecord>();
 
+function getClientIp(req: express.Request): string {
+  try {
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.trim()) {
+      return fwd.split(',')[0].trim();
+    }
+    if (Array.isArray(fwd) && fwd[0]) {
+      return String(fwd[0]).split(',')[0].trim();
+    }
+    return req.socket?.remoteAddress || (req as any).ip || '127.0.0.1';
+  } catch {
+    return '127.0.0.1';
+  }
+}
+
 function createRateLimiter(options: { windowMs: number; max: number; message: string }) {
   return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const rawIp =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
-      req.ip ||
-      req.socket?.remoteAddress ||
-      '127.0.0.1';
+    const rawIp = getClientIp(req);
     const now = Date.now();
     const key = `${req.baseUrl || ''}${req.path}:${rawIp}`;
     const record = rateLimitMap.get(key);
@@ -188,9 +199,17 @@ function sanitizeUser(user: any) {
 }
 
 function getCookieConfig(req: express.Request) {
+  let socketEncrypted = false;
+  try {
+    socketEncrypted = Boolean((req.socket as any)?.encrypted || (req as any).connection?.encrypted);
+  } catch {
+    socketEncrypted = false;
+  }
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
   const isHttps =
-    req.secure ||
-    req.headers['x-forwarded-proto'] === 'https' ||
+    socketEncrypted ||
+    proto === 'https' ||
+    proto.startsWith('https,') ||
     IS_VERCEL ||
     process.env.NODE_ENV === 'production';
 
@@ -221,6 +240,31 @@ function safeTokenEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+app.use((req, _res, next) => {
+  if (!(req as any)._body && (req.body !== undefined || req.readableEnded)) {
+    if (Buffer.isBuffer(req.body)) {
+      const raw = req.body.toString('utf8');
+      try {
+        req.body = raw ? JSON.parse(raw) : {};
+      } catch {
+        req.body = {};
+      }
+    } else if (typeof req.body === 'string') {
+      const trimmed = req.body.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          req.body = JSON.parse(trimmed);
+        } catch {
+          // Leave string as-is if not JSON
+        }
+      }
+    } else if (req.body === undefined && req.readableEnded) {
+      req.body = {};
+    }
+    (req as any)._body = true;
+  }
+  next();
+});
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(cookieParser());
@@ -999,7 +1043,7 @@ app.post('/api/analytics', async (req, res) => {
   try {
     const { event_name, metadata, project_id } = req.body;
     const user = await getAuthenticatedUser(req);
-    const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const ip = getClientIp(req);
     await sqlService.trackAnalytics(event_name || 'interaction', user?.id, project_id, metadata, ip);
     res.json({ success: true });
   } catch (error: any) {
@@ -1175,7 +1219,7 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
     });
 
     const token = crypto.randomBytes(32).toString('hex');
-    const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'] || 'Browser';
     await sqlService.createSession(user.id, token, ip, userAgent);
 
@@ -1301,7 +1345,7 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
       });
     }
 
-    const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'] || 'Browser';
     const now = new Date().toISOString();
 
@@ -1414,7 +1458,7 @@ app.post('/api/auth/logout', async (req, res) => {
   try {
     const token = getSessionToken(req);
     const user = await getAuthenticatedUser(req);
-    const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const ip = getClientIp(req);
 
     if (token) {
       await sqlService.destroySession(token);
@@ -1489,7 +1533,7 @@ app.post('/api/auth/google', authRateLimiter, async (req, res) => {
     }
 
     const token = crypto.randomBytes(32).toString('hex');
-    const ip = req.ip || req.socket?.remoteAddress || '127.0.0.1';
+    const ip = getClientIp(req);
     await sqlService.createSession(user.id, token, ip, req.headers['user-agent'] || 'Browser');
 
     await sqlService.logAuditEvent({
@@ -1550,6 +1594,18 @@ app.post('/api/reset-demo', async (req, res) => {
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ success: false, error: 'API endpoint not found.' });
+});
+
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status = Number(err?.status || err?.statusCode || 500);
+  const safeStatus = status >= 400 && status < 600 ? status : 500;
+  console.error('[API Error]:', err);
+  if (res.headersSent) return;
+  res.status(safeStatus).json({
+    success: false,
+    error: err?.message || 'Internal server error',
+    code: err?.code || 'INTERNAL_SERVER_ERROR',
+  });
 });
 
 export default app;
