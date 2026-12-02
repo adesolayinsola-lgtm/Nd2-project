@@ -4,6 +4,7 @@ import { Theme } from '../types/theme';
 import { User as UserType, Role } from '../server/types';
 import { api } from '../api/client';
 import { saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
+import { INITIAL_DATA } from '../shared/seedData';
 
 interface LoginPageProps {
   theme: Theme;
@@ -63,6 +64,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         throw new Error('Authentication server did not issue a valid session token.');
       }
 
+      localStorage.removeItem('canvrlab_demo_mode');
       saveSessionToken(res.token);
       localStorage.removeItem('canvrlab_logged_out');
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
@@ -113,6 +115,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           throw new Error('Authentication server did not issue a valid session token.');
         }
 
+        localStorage.removeItem('canvrlab_demo_mode');
         saveSessionToken(res.token);
         localStorage.removeItem('canvrlab_logged_out');
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
@@ -133,6 +136,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           throw new Error('Account registration did not issue a valid session token.');
         }
 
+        localStorage.removeItem('canvrlab_demo_mode');
         saveSessionToken(res.token);
         localStorage.removeItem('canvrlab_logged_out');
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
@@ -178,33 +182,50 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }, 600);
   };
 
-  // Quick Demo Login Shortcuts verified through backend authentication
+  // Quick Demo Access — bypasses the auth gate immediately, while syncing with backend when reachable
   const handleQuickDemo = async (role: 'designer' | 'client') => {
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
+
+    const demoEmail = role === 'designer' ? 'adesola@canvrlab.com' : 'steven@okoromedia.ng';
+    const seedUser =
+      INITIAL_DATA.users.find((u) => u.email === demoEmail) ||
+      INITIAL_DATA.users.find((u) => u.role === role) ||
+      INITIAL_DATA.users[0];
+
+    const demoUser: UserType = {
+      ...seedUser,
+      role,
+    };
+
     try {
-      const res = await api.login({
-        email: role === 'designer' ? 'adesola@canvrlab.com' : 'steven@okoromedia.ng',
-        password: 'canvrlab_demo_2026',
-      });
+      // Best-effort quick backend session sync (1.5s cap so demo entry never stalls or blocks)
+      const res = await Promise.race([
+        api.login({ email: demoEmail, password: 'canvrlab_demo_2026' }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
 
-      if (!res?.user || !res?.token) {
-        throw new Error('Demo authentication did not return a valid session token.');
-      }
-
-      saveSessionToken(res.token);
-      localStorage.removeItem('canvrlab_logged_out');
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-      setSuccessMsg(`Logged in as ${res.user.name} (${res.user.role})`);
-      setTimeout(() => {
+      if (res && res.user && res.token) {
+        saveSessionToken(res.token);
+        localStorage.setItem('canvrlab_demo_mode', 'true');
+        localStorage.removeItem('canvrlab_logged_out');
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+        setSuccessMsg(`Demo session active as ${res.user.name} (${res.user.role})`);
         onAuthSuccess(res.user);
-      }, 250);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to sign into demo workspace.');
+        return;
+      }
+    } catch {
+      // Bypass backend auth errors cleanly for demo workspace access
     } finally {
       setLoading(false);
     }
+
+    localStorage.setItem('canvrlab_demo_mode', 'true');
+    localStorage.removeItem('canvrlab_logged_out');
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(demoUser));
+    setSuccessMsg(`Entered demo workspace as ${demoUser.name} (${demoUser.role})`);
+    onAuthSuccess(demoUser);
   };
 
   return (
@@ -524,7 +545,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               isDark ? 'border-stone-800/80' : 'border-stone-200'
             }`}>
               <span className="text-[10px] font-mono uppercase font-bold text-stone-600 dark:text-stone-400 block">
-                Instant Workspace Demo Accounts
+                Instant Workspace Demo (No Login Required)
               </span>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
                 <button

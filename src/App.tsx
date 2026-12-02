@@ -356,6 +356,28 @@ export default function App() {
           console.warn('Session check failed:', e);
         }
 
+        // 2b. Demo Bypass Restoration when user entered Demo Mode without a backend token
+        const isDemoModeActive = localStorage.getItem('canvrlab_demo_mode') === 'true';
+        if (!authenticatedUser && isDemoModeActive) {
+          let demoUser: User = DEFAULT_DESIGNER;
+          try {
+            const stored = localStorage.getItem(USER_STORAGE_KEY);
+            if (stored) {
+              const parsed = JSON.parse(stored);
+              if (parsed?.id && parsed?.email) demoUser = parsed;
+            }
+          } catch {}
+          authenticatedUser = demoUser;
+          setIsLoggedOut(false);
+          if (demoUser.role === 'designer') {
+            setDesignerUser(demoUser);
+            setCurrentRole('designer');
+          } else {
+            setClientUser(demoUser);
+            setCurrentRole('client');
+          }
+        }
+
         if (!authenticatedUser) {
           setIsLoggedOut(true);
           setProjects([]);
@@ -367,10 +389,13 @@ export default function App() {
           return;
         }
 
-        // 3. Load ONLY this authenticated user's isolated SQLite vault projects (0 projects if none created)
+        // 3. Load ONLY this authenticated user's isolated SQLite vault projects (or Demo seed fallback)
         try {
           const list = await api.getProjects();
           const ownedProjects = Array.isArray(list) ? list : [];
+          if (ownedProjects.length === 0 && isDemoModeActive) {
+            throw new Error('Empty demo list, use seed fallback');
+          }
           setProjects(ownedProjects);
           try {
             localStorage.setItem(getProjectsCacheKey(authenticatedUser.id), JSON.stringify(ownedProjects));
@@ -384,8 +409,30 @@ export default function App() {
             }
           }
         } catch (listErr) {
-          console.warn('Could not fetch user vault projects from backend:', listErr);
-          setProjects([]);
+          if (isDemoModeActive) {
+            let demoProjects: Project[] = [];
+            try {
+              const cached = localStorage.getItem(getProjectsCacheKey(authenticatedUser.id));
+              if (cached) {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed) && parsed.length > 0) demoProjects = parsed;
+              }
+            } catch {}
+            if (demoProjects.length === 0) {
+              demoProjects = JSON.parse(JSON.stringify(INITIAL_DATA.projects));
+            }
+            setProjects(demoProjects);
+            if (reviewId && demoProjects.length > 0) {
+              const target = demoProjects.find((p) => p.id === reviewId);
+              if (target) {
+                setActiveProjectId(target.id);
+                setCurrentRole(authenticatedUser.role);
+              }
+            }
+          } else {
+            console.warn('Could not fetch user vault projects from backend:', listErr);
+            setProjects([]);
+          }
         }
       } catch (err: any) {
         console.error('Failed to initialize workspace session', err);
@@ -681,8 +728,23 @@ export default function App() {
     ? null
     : currentRole === 'designer' ? designerUser : clientUser;
 
+  const isDemoMode = () => localStorage.getItem('canvrlab_demo_mode') === 'true';
+
+  const commitProjects = (nextProjects: Project[], uid?: string) => {
+    setProjects(nextProjects);
+    const targetId = uid || currentUser?.id;
+    if (targetId) {
+      try {
+        localStorage.setItem(getProjectsCacheKey(targetId), JSON.stringify(nextProjects));
+      } catch {}
+    }
+  };
+
   const syncAuthenticatedSession = async (user: User, redirectToDashboard = false) => {
-    clearAllProjectCaches();
+    const demoBypass = localStorage.getItem('canvrlab_demo_mode') === 'true';
+    if (!demoBypass) {
+      clearAllProjectCaches();
+    }
     setActiveGuestToken(null);
     setSandboxProject(null);
     setActiveProjectId(null);
@@ -704,14 +766,37 @@ export default function App() {
     try {
       const list = await api.getProjects();
       const nextProjects = Array.isArray(list) ? list : [];
+      if (nextProjects.length === 0 && demoBypass) {
+        throw new Error('Empty backend projects in demo bypass');
+      }
       setProjects(nextProjects);
       try {
         localStorage.setItem(getProjectsCacheKey(user.id), JSON.stringify(nextProjects));
       } catch {}
     } catch {
-      setProjects([]);
+      if (demoBypass) {
+        let demoProjects: Project[] = [];
+        try {
+          const cached = localStorage.getItem(getProjectsCacheKey(user.id));
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed) && parsed.length > 0) demoProjects = parsed;
+          }
+        } catch {}
+        if (demoProjects.length === 0) {
+          demoProjects = JSON.parse(JSON.stringify(INITIAL_DATA.projects));
+        }
+        commitProjects(demoProjects, user.id);
+      } else {
+        setProjects([]);
+      }
     }
-    showToast(`Welcome, ${user.name}! Workspace session active.`, 'success');
+    showToast(
+      demoBypass
+        ? `Demo workspace active as ${user.name} (Auth bypassed).`
+        : `Welcome, ${user.name}! Workspace session active.`,
+      'success'
+    );
     if (redirectToDashboard) {
       handleNavigate('dashboard');
     }
@@ -724,6 +809,7 @@ export default function App() {
     clearSessionToken();
     clearAllProjectCaches();
     setActiveGuestToken(null);
+    localStorage.removeItem('canvrlab_demo_mode');
     localStorage.setItem('canvrlab_logged_out', 'true');
     setIsLoggedOut(true);
     setProjects([]);
@@ -747,15 +833,20 @@ export default function App() {
     try {
       const resetList = await api.resetDemo();
       const nextProjects = Array.isArray(resetList) ? resetList : [];
-      setProjects(nextProjects);
-      try {
-        localStorage.setItem(getProjectsCacheKey(currentUser.id), JSON.stringify(nextProjects));
-      } catch {}
+      commitProjects(nextProjects, currentUser.id);
       setActiveProjectId(null);
       setSandboxProject(null);
       showToast('Loaded sample identity project into your private workspace.', 'success');
     } catch (e: any) {
-      showToast(e?.message || 'Unable to load sample project.', 'warn');
+      if (isDemoMode()) {
+        const seeded = JSON.parse(JSON.stringify(INITIAL_DATA.projects));
+        commitProjects(seeded, currentUser.id);
+        setActiveProjectId(null);
+        setSandboxProject(null);
+        showToast('Restored demo sample project locally.', 'success');
+      } else {
+        showToast(e?.message || 'Unable to load sample project.', 'warn');
+      }
     }
   };
 
@@ -780,6 +871,9 @@ export default function App() {
           });
         }
       } catch (err: any) {
+        if (localStorage.getItem('canvrlab_demo_mode') === 'true') {
+          return;
+        }
         if (!projectsRef.current.some((p) => p.id === projectId)) {
           setActiveProjectId(null);
           showToast(err?.message || 'Unable to open proofing canvas for this project.', 'warn');
@@ -848,10 +942,7 @@ export default function App() {
         designer_id: currentUser.id,
       });
       const updated = [created, ...projects.filter((p) => p.id !== created.id)];
-      setProjects(updated);
-      try {
-        localStorage.setItem(getProjectsCacheKey(currentUser.id), JSON.stringify(updated));
-      } catch {}
+      commitProjects(updated);
       setSandboxProject(null);
       setActiveProjectId(created.id);
       showToast(`Project "${created.title}" initialized with ₦${created.escrow_amount.toLocaleString('en-NG')} in escrow!`, 'success');
@@ -864,6 +955,61 @@ export default function App() {
         window.open(waUrl, '_blank', 'noopener,noreferrer');
       }
     } catch (err: any) {
+      if (isDemoMode()) {
+        const now = new Date().toISOString();
+        const projId = `proj_demo_${Date.now()}`;
+        const escrow = Number(data.escrow_amount) || 0;
+        const localProj: Project = {
+          id: projId,
+          designer_id: currentUser.id,
+          title: data.title || 'Demo Deliverable',
+          category: data.category || 'Brand Identity',
+          client_name: data.client_name || 'Demo Client',
+          client_email: data.client_email || 'client@canvrlab.com',
+          client_company: data.client_company || 'Demo Organization',
+          approval_stage: 'awaiting_client_review',
+          escrow_amount: escrow,
+          escrow_status: escrow > 0 ? 'funded' : 'pending',
+          guest_token: `pm_demo_${Math.random().toString(36).slice(2, 10)}`,
+          created_at: now,
+          deadline: data.deadline,
+          brief: data.brief,
+          assets: data.initial_file_url
+            ? [
+                {
+                  id: `asset_demo_${Date.now()}`,
+                  project_id: projId,
+                  file_name: data.initial_file_name || 'Deliverable_v1.0.png',
+                  media_type: data.media_type || 'raster',
+                  preview_url: data.initial_file_url,
+                  master_vault_key: `vault://demo/${projId}_v1`,
+                  version_number: 1.0,
+                  version_label: 'v1.0',
+                  is_active: true,
+                  uploaded_at: now,
+                  metadata: {
+                    dimensions: { width: 1200, height: 800 },
+                    color_profile: 'sRGB',
+                    format: 'PNG',
+                    file_size_bytes: 512000,
+                    file_size_formatted: '500 KB',
+                    orientation: 'landscape',
+                    dpi: 300,
+                    tags: Array.isArray(data.tags) && data.tags.length > 0 ? data.tags : ['Demo'],
+                  },
+                  annotations: [],
+                },
+              ]
+            : [],
+          escrow_transactions: [],
+        };
+        const updated = [localProj, ...projects];
+        commitProjects(updated);
+        setSandboxProject(null);
+        setActiveProjectId(localProj.id);
+        showToast(`Demo project "${localProj.title}" created locally!`, 'success');
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -877,9 +1023,43 @@ export default function App() {
         file_name: fileName,
         changelog,
       });
-      setProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
+      commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Linear draft ${result.asset.version_label} ingested into CanvrLab!`, 'success');
     } catch (err: any) {
+      if (isDemoMode()) {
+        const nextNum = (activeProject.assets || []).length + 1;
+        const newAsset: Asset = {
+          id: `asset_demo_${Date.now()}`,
+          project_id: activeProject.id,
+          file_name: fileName,
+          media_type: 'raster',
+          preview_url: fileUrl,
+          master_vault_key: `vault://demo/${activeProject.id}_v${nextNum}`,
+          version_number: nextNum,
+          version_label: `v${nextNum}.0`,
+          is_active: true,
+          changelog,
+          uploaded_at: new Date().toISOString(),
+          metadata: {
+            dimensions: { width: 1200, height: 800 },
+            color_profile: 'sRGB',
+            format: 'Image',
+            file_size_bytes: 512000,
+            file_size_formatted: '500 KB',
+            orientation: 'landscape',
+            dpi: 300,
+            tags: [`v${nextNum}.0`, 'Demo'],
+          },
+          annotations: [],
+        };
+        const updatedProj: Project = {
+          ...activeProject,
+          assets: [...(activeProject.assets || []).map((a) => ({ ...a, is_active: false })), newAsset],
+        };
+        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+        showToast(`Linear draft ${newAsset.version_label} added in demo mode!`, 'success');
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -889,8 +1069,16 @@ export default function App() {
     if (!activeProject) return;
     try {
       const updated = await api.setActiveAsset(activeProject.id, assetId);
-      setProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+      commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
     } catch (err: any) {
+      if (isDemoMode()) {
+        const updated: Project = {
+          ...activeProject,
+          assets: (activeProject.assets || []).map((a) => ({ ...a, is_active: a.id === assetId })),
+        };
+        commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -914,10 +1102,52 @@ export default function App() {
     if (!activeProject) return null;
     try {
       const result = await api.createAnnotation(activeProject.id, assetId, data);
-      setProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
+      commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Pushpin #${result.annotation.pin_number} attached!`, 'success');
       return result.annotation;
     } catch (err: any) {
+      if (isDemoMode()) {
+        const now = new Date().toISOString();
+        const targetAsset = (activeProject.assets || []).find((a) => a.id === assetId);
+        const pinNum = (targetAsset?.annotations?.length || 0) + 1;
+        const annId = `ann_demo_${Date.now()}`;
+        const newAnn: Annotation = {
+          id: annId,
+          asset_id: assetId,
+          pin_number: pinNum,
+          markup_type: data.markup_type,
+          coord_x: data.coord_x,
+          coord_y: data.coord_y,
+          box_width: data.box_width,
+          box_height: data.box_height,
+          freehand_path: data.freehand_path,
+          category: data.category,
+          priority: data.priority,
+          resolution_status: 'unresolved',
+          is_resolved: false,
+          created_by: data.created_by,
+          created_at: now,
+          comments: [
+            {
+              id: `comm_demo_${Date.now()}`,
+              annotation_id: annId,
+              author_name: data.created_by,
+              is_client: currentRole === 'client',
+              message: data.initial_message,
+              created_at: now,
+            },
+          ],
+        };
+        const updatedProj: Project = {
+          ...activeProject,
+          assets: (activeProject.assets || []).map((a) =>
+            a.id === assetId ? { ...a, annotations: [...(a.annotations || []), newAnn] } : a
+          ),
+        };
+        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+        showToast(`Pushpin #${pinNum} attached!`, 'success');
+        return newAnn;
+      }
       showToast(err.message, 'warn');
       return null;
     }
@@ -928,9 +1158,26 @@ export default function App() {
     if (!activeProject) return;
     try {
       const result = await api.updateAnnotationStatus(activeProject.id, pinId, status, currentUser?.name || 'Reviewer');
-      setProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
+      commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Pushpin #${result.annotation.pin_number} set to "${status.replace('_', ' ')}"!`, 'info');
     } catch (err: any) {
+      if (isDemoMode()) {
+        let pinNum = 1;
+        const updatedProj: Project = {
+          ...activeProject,
+          assets: (activeProject.assets || []).map((a) => ({
+            ...a,
+            annotations: (a.annotations || []).map((ann) => {
+              if (ann.id !== pinId) return ann;
+              pinNum = ann.pin_number;
+              return { ...ann, resolution_status: status, is_resolved: status === 'resolved' };
+            }),
+          })),
+        };
+        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+        showToast(`Pushpin #${pinNum} set to "${status.replace('_', ' ')}"!`, 'info');
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -950,9 +1197,27 @@ export default function App() {
     if (!activeProject) return;
     try {
       const result = await api.editAnnotation(activeProject.id, pinId, data);
-      setProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
+      commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Pushpin #${result.annotation.pin_number} updated successfully!`, 'success');
     } catch (err: any) {
+      if (isDemoMode()) {
+        const updatedProj: Project = {
+          ...activeProject,
+          assets: (activeProject.assets || []).map((a) =>
+            a.id === assetId
+              ? {
+                  ...a,
+                  annotations: (a.annotations || []).map((ann) =>
+                    ann.id === pinId ? { ...ann, ...data } : ann
+                  ),
+                }
+              : a
+          ),
+        };
+        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+        showToast('Pushpin updated in demo workspace!', 'success');
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -966,8 +1231,36 @@ export default function App() {
         is_client: currentRole === 'client',
         message,
       });
-      setProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
+      commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
     } catch (err: any) {
+      if (isDemoMode()) {
+        const updatedProj: Project = {
+          ...activeProject,
+          assets: (activeProject.assets || []).map((a) => ({
+            ...a,
+            annotations: (a.annotations || []).map((ann) =>
+              ann.id === pinId
+                ? {
+                    ...ann,
+                    comments: [
+                      ...(ann.comments || []),
+                      {
+                        id: `comm_demo_${Date.now()}`,
+                        annotation_id: pinId,
+                        author_name: currentUser?.name || 'Reviewer',
+                        is_client: currentRole === 'client',
+                        message,
+                        created_at: new Date().toISOString(),
+                      },
+                    ],
+                  }
+                : ann
+            ),
+          })),
+        };
+        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -991,7 +1284,7 @@ export default function App() {
             : a
         ),
       };
-      setProjects((prev) => prev.map((p) => (p.id === optimisticProject.id ? optimisticProject : p)));
+      commitProjects(projects.map((p) => (p.id === optimisticProject.id ? optimisticProject : p)));
     }
 
     try {
@@ -1006,9 +1299,13 @@ export default function App() {
             .map((ann, idx) => ({ ...ann, pin_number: idx + 1 })),
         })),
       };
-      setProjects((prev) => prev.map((p) => (p.id === sanitizedProject.id ? sanitizedProject : p)));
+      commitProjects(projects.map((p) => (p.id === sanitizedProject.id ? sanitizedProject : p)));
       showToast('Pushpin removed. Remaining pins updated numerically.', 'info');
     } catch (err: any) {
+      if (isDemoMode()) {
+        showToast('Pushpin removed. Remaining pins updated numerically.', 'info');
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -1018,9 +1315,15 @@ export default function App() {
     if (!activeProject) return;
     try {
       const updated = await api.updateApprovalStage(activeProject.id, 'changes_requested');
-      setProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+      commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
       showToast(`Revisions requested. Feedback dispatched to designer!`, 'warn');
     } catch (err: any) {
+      if (isDemoMode()) {
+        const updated: Project = { ...activeProject, approval_stage: 'changes_requested' };
+        commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+        showToast('Revisions requested in demo workspace!', 'warn');
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };
@@ -1051,10 +1354,24 @@ export default function App() {
       }
 
       const result = await api.releaseEscrow(activeProject.id, { signature, notes });
-      setProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
+      commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`🎉 Milestone Approved! ₦${result.transaction.amount.toLocaleString('en-NG')} disbursed to the verified designer.`, 'success');
       setAuditProject(result.project);
     } catch (err: any) {
+      if (isDemoMode()) {
+        const updatedProj: Project = {
+          ...activeProject,
+          approval_stage: 'approved',
+          escrow_status: 'released',
+          client_company: reviewerDetails?.client_company || activeProject.client_company,
+          client_name: reviewerDetails?.client_name || activeProject.client_name,
+          escrow_amount: reviewerDetails?.custom_escrow_amount || activeProject.escrow_amount,
+        };
+        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
+        showToast(`Milestone Approved in demo mode! ₦${updatedProj.escrow_amount.toLocaleString('en-NG')} marked released.`, 'success');
+        setAuditProject(updatedProj);
+        return;
+      }
       showToast(err.message, 'warn');
     }
   };

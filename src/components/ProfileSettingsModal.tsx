@@ -30,6 +30,7 @@ import { supabase, checkSupabaseHealth } from '../lib/supabase';
 import { api } from '../api/client';
 import { clearSessionToken, saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
 import { prepareImageDataUrl } from '../utils/imageUpload';
+import { INITIAL_DATA } from '../shared/seedData';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
@@ -630,6 +631,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
     clearSessionToken();
     localStorage.removeItem('sb-token');
+    localStorage.removeItem('canvrlab_demo_mode');
     localStorage.setItem('canvrlab_logged_out', 'true');
 
     setActiveUser(null);
@@ -668,6 +670,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setAuthLoading(true);
 
     try {
+      localStorage.removeItem('canvrlab_demo_mode');
       const loginRes = await api.login({ email, password });
 
       if (!loginRes?.user || !loginRes?.token) {
@@ -700,6 +703,51 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  // Instant Demo Bypass inside Profile drawer (works offline or if auth backend is unavailable)
+  const handleQuickDemoAccess = async (role: 'designer' | 'client') => {
+    setAuthError(null);
+    setAuthSuccessNotice(null);
+    setAuthLoading(true);
+
+    const demoEmail = role === 'designer' ? 'adesola@canvrlab.com' : 'steven@okoromedia.ng';
+    const seedUser =
+      INITIAL_DATA.users.find((u) => u.email === demoEmail) ||
+      INITIAL_DATA.users.find((u) => u.role === role) ||
+      INITIAL_DATA.users[0];
+    let resolvedUser: User = { ...seedUser, role };
+
+    try {
+      const res = await Promise.race([
+        api.login({ email: demoEmail, password: 'canvrlab_demo_2026' }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+      ]);
+      if (res && res.user && res.token) {
+        saveSessionToken(res.token);
+        resolvedUser = res.user;
+      }
+    } catch {
+      // Bypass backend auth seamlessly
+    } finally {
+      setAuthLoading(false);
+    }
+
+    localStorage.setItem('canvrlab_demo_mode', 'true');
+    localStorage.removeItem('canvrlab_logged_out');
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolvedUser));
+
+    setActiveUser(resolvedUser);
+    setIsAuthenticated(true);
+    setFullNameInput(resolvedUser.name);
+    setEmailValue(resolvedUser.email);
+    setAvatarUrlInput(resolvedUser.avatar_url || '');
+    setCurrentRoleBadge(resolvedUser.role);
+    setViewState('profile');
+
+    if (onAuthSuccess) onAuthSuccess(resolvedUser);
+    if (onSelectRole) onSelectRole(resolvedUser.role);
+    onClose();
   };
 
   // View B: Create Account action
@@ -746,6 +794,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       }
 
       const newUser: User = regRes.user;
+      localStorage.removeItem('canvrlab_demo_mode');
       localStorage.removeItem('canvrlab_logged_out');
       saveSessionToken(regRes.token);
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newUser));
@@ -843,6 +892,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         }
 
         const googleUser: User = gRes.user;
+        localStorage.removeItem('canvrlab_demo_mode');
         localStorage.removeItem('canvrlab_logged_out');
         saveSessionToken(gRes.token);
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(googleUser));
@@ -1519,6 +1569,33 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <span className="leading-relaxed">{authSuccessNotice}</span>
                 </div>
               )}
+
+              {/* Instant Demo Access (Bypass Auth) */}
+              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-heading font-bold text-stone-800">
+                    Instant Demo Workspace (No Login Required)
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={() => handleQuickDemoAccess('designer')}
+                    className="px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Creator: Israel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={() => handleQuickDemoAccess('client')}
+                    className="px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Client: Steven
+                  </button>
+                </div>
+              </div>
 
               {/* Link to Dedicated Login Page */}
               <div className="mb-4 p-3 rounded-xl bg-orange-500/[0.05] border border-orange-500/15 flex items-center justify-between text-xs">
