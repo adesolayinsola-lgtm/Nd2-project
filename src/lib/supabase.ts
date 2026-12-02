@@ -50,7 +50,7 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthStatus> {
       configured: false,
       online: typeof navigator !== 'undefined' ? navigator.onLine : true,
       url: supabaseUrl,
-      error: 'Supabase browser client not configured (awaiting Vercel Supabase integration).',
+      error: 'Supabase browser client not configured (running on SQL backend).',
     };
   }
 
