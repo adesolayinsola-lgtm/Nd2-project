@@ -805,24 +805,6 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       saveSessionToken(regRes.token);
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newUser));
 
-      // Non-blocking Supabase sync
-      if (supabase) {
-        try {
-          await supabase.auth.signUp({
-            email,
-            password,
-            options: {
-              data: {
-                full_name: fullName,
-                role: assignedRole,
-              },
-            },
-          });
-        } catch {
-          // Non-blocking
-        }
-      }
-
       setActiveUser(newUser);
       setIsAuthenticated(true);
       setFullNameInput(newUser.name);

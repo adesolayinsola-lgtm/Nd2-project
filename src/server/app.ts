@@ -16,10 +16,15 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import cookieParser from 'cookie-parser';
 import { sqlService } from './sqlService';
-import { isPostgresConfigured } from './sql';
+import { getDatabaseDiagnostics, isPostgresConfigured } from './sql';
 import { INITIAL_DATA } from './db';
 import { NIGERIAN_BANKS, resolveNigerianBankAccount } from './banks';
-import { generateMasterDownloadToken, verifyMasterDownloadToken } from './hmac';
+import {
+  generateMasterDownloadToken,
+  verifyMasterDownloadToken,
+  signSessionToken,
+  verifySignedSessionToken,
+} from './hmac';
 import { generateWatermarkedSvgOverlay } from './watermark';
 import { supabase, supabaseAdmin } from './supabase';
 
@@ -301,9 +306,86 @@ function getSessionToken(req: express.Request): string | null {
 async function getAuthenticatedUser(req: express.Request) {
   const token = getSessionToken(req);
   if (!token) return null;
+
+  // 1. Primary lookup: active SQL session (PostgreSQL or SQLite)
   const sess = await sqlService.getSession(token);
-  if (!sess) return null;
-  return await sqlService.getUserById(sess.userId);
+  if (sess) {
+    const dbUser = await sqlService.getUserById(sess.userId);
+    if (dbUser) return dbUser;
+  }
+
+  // 2. Stateless HMAC-signed session fallback (survives Vercel serverless cold starts / multi-instance routing)
+  const verified = verifySignedSessionToken(token);
+  if (verified) {
+    let user =
+      (await sqlService.getUserById(verified.uid)) ||
+      (await sqlService.getUserByEmail(verified.email));
+
+    if (!user) {
+      try {
+        user = await sqlService.createUser({
+          id: verified.uid,
+          name: verified.name,
+          email: verified.email,
+          role: verified.role,
+          company: verified.company,
+          auth_provider: verified.auth_provider || 'email',
+        });
+      } catch {
+        user =
+          (await sqlService.getUserById(verified.uid)) ||
+          (await sqlService.getUserByEmail(verified.email));
+      }
+    }
+
+    if (user) {
+      try {
+        await sqlService.ensureUserWorkspaceTable(user.id);
+        await sqlService.createSession(
+          user.id,
+          token,
+          getClientIp(req),
+          req.headers['user-agent'] || 'Browser'
+        );
+      } catch {
+        // Non-blocking session cache backfill
+      }
+      return user;
+    }
+  }
+
+  // 3. Direct Supabase JWT Bearer verification fallback
+  if (supabase && token.split('.').length === 3) {
+    try {
+      const { data, error } = await supabase.auth.getUser(token);
+      const sbUser = !error ? data?.user : null;
+      if (sbUser?.email) {
+        const cleanEmail = sbUser.email.toLowerCase().trim();
+        let user =
+          (await sqlService.getUserById(sbUser.id)) ||
+          (await sqlService.getUserByEmail(cleanEmail));
+        if (!user) {
+          user = await sqlService.createUser({
+            id: sbUser.id,
+            name:
+              sbUser.user_metadata?.full_name ||
+              sbUser.user_metadata?.name ||
+              cleanEmail.split('@')[0],
+            email: cleanEmail,
+            role: sbUser.user_metadata?.role === 'client' ? 'client' : 'designer',
+            company: sbUser.user_metadata?.company,
+            avatar_url: sbUser.user_metadata?.avatar_url || '',
+            auth_provider: 'supabase',
+          });
+        }
+        return user;
+      }
+    } catch {
+      // Ignore invalid external JWT
+    }
+  }
+
+  return null;
 }
 
 async function authorizeProjectAccess(
@@ -381,24 +463,29 @@ app.use('/api', async (_req, res, next) => {
 // HEALTH & PRESENCE ENDPOINTS
 // ==============================================================================
 app.get('/api', (_req, res) => {
+  const diag = getDatabaseDiagnostics();
   res.json({
     success: true,
     service: 'CanvrLab API',
     runtime: IS_VERCEL ? 'vercel-serverless' : 'node-server',
-    database: isPostgresConfigured() ? 'supabase-postgres' : 'sqlite',
+    database: diag.activeEngine === 'postgres' ? 'supabase-postgres' : 'sqlite',
+    ...diag,
+    supabaseAuthConfigured: Boolean(supabase),
+    supabaseAdminConfigured: Boolean(supabaseAdmin),
     status: 'operational',
   });
 });
 
 app.get('/api/health', (_req, res) => {
-  const pgConfigured = isPostgresConfigured();
+  const diag = getDatabaseDiagnostics();
   const sbConfigured = Boolean(supabase);
   res.json({
     success: true,
     status: 'ok',
-    database: pgConfigured ? 'supabase-postgres' : 'sqlite',
-    postgresConfigured: pgConfigured,
+    database: diag.activeEngine === 'postgres' ? 'supabase-postgres' : 'sqlite',
+    ...diag,
     supabaseConfigured: sbConfigured,
+    supabaseAdminConfigured: Boolean(supabaseAdmin),
     timestamp: new Date().toISOString(),
   });
 });
@@ -1198,6 +1285,11 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
     }
 
     const cleanEmail = String(email).toLowerCase().trim();
+    const cleanName = sanitizeInput(name);
+    if (!cleanName) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid full name.' });
+    }
+
     const existing = await sqlService.getUserByEmail(cleanEmail);
     if (existing) {
       return res
@@ -1206,19 +1298,101 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
     }
 
     const allowedRole = role === 'client' ? 'client' : 'designer';
-    const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const resolvedCompany =
+      sanitizeInput(company) || (allowedRole === 'designer' ? 'Creative Studio' : 'Client Organization');
+    let userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    let authProvider: 'email' | 'supabase' = 'email';
+
+    // Sync user registration into Supabase Auth when configured so accounts persist across deployments
+    if (supabaseAdmin) {
+      try {
+        const { data: sbData, error: sbError } = await supabaseAdmin.auth.admin.createUser({
+          email: cleanEmail,
+          password: String(password),
+          email_confirm: true,
+          user_metadata: {
+            full_name: cleanName,
+            role: allowedRole,
+            company: resolvedCompany,
+            avatar_url: avatar_url || '',
+          },
+        });
+
+        if (sbError) {
+          const msgLower = (sbError.message || '').toLowerCase();
+          if (
+            msgLower.includes('already') ||
+            msgLower.includes('exists') ||
+            sbError.code === 'email_exists'
+          ) {
+            return res.status(409).json({
+              success: false,
+              error: 'An account with this email address already exists. Please log in.',
+            });
+          }
+          console.warn('[Supabase Admin Register Notice]:', sbError.message);
+        } else if (sbData?.user?.id) {
+          userId = sbData.user.id;
+          authProvider = 'supabase';
+          try {
+            await supabaseAdmin.from('profiles').upsert({
+              id: userId,
+              full_name: cleanName,
+              email: cleanEmail,
+              role: allowedRole,
+              avatar_url: avatar_url || '',
+            });
+          } catch {
+            // Optional profiles table may not exist; non-blocking
+          }
+        }
+      } catch (sbErr: any) {
+        console.warn('[Supabase Admin Register Exception]:', sbErr?.message || sbErr);
+      }
+    } else if (supabase) {
+      try {
+        const { data: sbData, error: sbError } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: String(password),
+          options: {
+            data: {
+              full_name: cleanName,
+              role: allowedRole,
+              company: resolvedCompany,
+              avatar_url: avatar_url || '',
+            },
+          },
+        });
+        if (sbError) {
+          const msgLower = (sbError.message || '').toLowerCase();
+          if (msgLower.includes('already registered') || msgLower.includes('already exists')) {
+            return res.status(409).json({
+              success: false,
+              error: 'An account with this email address already exists. Please log in.',
+            });
+          }
+          console.warn('[Supabase Client Register Notice]:', sbError.message);
+        } else if (sbData?.user?.id) {
+          userId = sbData.user.id;
+          authProvider = 'supabase';
+        }
+      } catch (sbErr: any) {
+        console.warn('[Supabase Client Register Exception]:', sbErr?.message || sbErr);
+      }
+    }
+
     const user = await sqlService.createUser({
       id: userId,
-      name: sanitizeInput(name),
+      name: cleanName,
       email: cleanEmail,
       password_hash: hashPassword(String(password)),
       role: allowedRole,
-      company: sanitizeInput(company) || (allowedRole === 'designer' ? 'Creative Studio' : 'Client Organization'),
+      company: resolvedCompany,
       avatar_url: avatar_url || '',
-      auth_provider: 'email',
+      auth_provider: authProvider,
     });
 
-    const token = crypto.randomBytes(32).toString('hex');
+    const token = signSessionToken(user);
     const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'] || 'Browser';
     await sqlService.createSession(user.id, token, ip, userAgent);
@@ -1289,6 +1463,13 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
               status: sbError.status || 500,
             });
           }
+          if (sbError.message?.toLowerCase().includes('email not confirmed')) {
+            return res.status(403).json({
+              success: false,
+              error: 'Please confirm your email address via the link sent to your inbox before signing in.',
+              code: 'EMAIL_NOT_CONFIRMED',
+            });
+          }
         }
 
         if (sbData?.user && !sbError) {
@@ -1299,17 +1480,28 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
             sbUser.email?.split('@')[0] ||
             'Studio Designer';
           const resolvedRole = (sbUser.user_metadata?.role === 'client' ? 'client' : 'designer') as any;
+          const resolvedCompany = sbUser.user_metadata?.company || undefined;
 
           if (!user) {
-            user = await sqlService.createUser({
-              id: sbUser.id,
-              name: resolvedName,
-              email: cleanEmail,
-              password_hash: hashPassword(String(password)),
-              role: resolvedRole,
-              avatar_url: sbUser.user_metadata?.avatar_url || '',
-              auth_provider: 'supabase',
-            });
+            const existingById = await sqlService.getUserById(sbUser.id);
+            if (existingById) {
+              await sqlService.updateUser(existingById.id, {
+                password_hash: hashPassword(String(password)),
+                name: resolvedName,
+              });
+              user = await sqlService.getUserById(existingById.id);
+            } else {
+              user = await sqlService.createUser({
+                id: sbUser.id,
+                name: resolvedName,
+                email: cleanEmail,
+                password_hash: hashPassword(String(password)),
+                role: resolvedRole,
+                company: resolvedCompany,
+                avatar_url: sbUser.user_metadata?.avatar_url || '',
+                auth_provider: 'supabase',
+              });
+            }
           } else {
             await sqlService.updateUser(user.id, {
               password_hash: hashPassword(String(password)),
@@ -1353,7 +1545,7 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
     await sqlService.backfillOwnerProjectsToVault(user.id);
     await sqlService.updateUser(user.id, { last_login_at: now });
 
-    const token = crypto.randomBytes(32).toString('hex');
+    const token = signSessionToken(user);
     await sqlService.createSession(user.id, token, ip, userAgent);
 
     await sqlService.logAuditEvent({
@@ -1532,7 +1724,7 @@ app.post('/api/auth/google', authRateLimiter, async (req, res) => {
       await sqlService.backfillOwnerProjectsToVault(user.id);
     }
 
-    const token = crypto.randomBytes(32).toString('hex');
+    const token = signSessionToken(user);
     const ip = getClientIp(req);
     await sqlService.createSession(user.id, token, ip, req.headers['user-agent'] || 'Browser');
 

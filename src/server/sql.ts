@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS projects (
   client_company TEXT,
   client_phone TEXT,
   client_whatsapp TEXT,
-  approval_stage TEXT NOT NULL DEFAULT 'awaiting_client_review' CHECK(approval_stage IN ('awaiting_client_review', 'changes_requested', 'approved')),
+  approval_stage TEXT NOT NULL DEFAULT 'awaiting_client_review' CHECK(approval_stage IN ('internal_review', 'awaiting_client_review', 'changes_requested', 'approved')),
   escrow_amount NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
   escrow_status TEXT NOT NULL DEFAULT 'pending' CHECK(escrow_status IN ('pending', 'funded', 'released', 'disputed')),
   guest_token TEXT UNIQUE NOT NULL,
@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS annotations (
   box_width NUMERIC(6, 2),
   box_height NUMERIC(6, 2),
   freehand_path TEXT,
-  category TEXT NOT NULL DEFAULT 'visual' CHECK(category IN ('visual', 'copy', 'layout', 'color')),
+  category TEXT NOT NULL DEFAULT 'visual' CHECK(category IN ('visual', 'copy', 'layout', 'color', 'general')),
   priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low', 'medium', 'high', 'urgent')),
   resolution_status TEXT NOT NULL DEFAULT 'unresolved' CHECK(resolution_status IN ('unresolved', 'in_progress', 'resolved')),
   is_resolved BOOLEAN NOT NULL DEFAULT FALSE,
@@ -256,8 +256,20 @@ function resolvePostgresConnectionString(): string | null {
   return null;
 }
 
+let lastPostgresError: string | null = null;
+let activeDbEngine: 'postgres' | 'sqlite' | null = null;
+
 export function isPostgresConfigured(): boolean {
   return Boolean(resolvePostgresConnectionString());
+}
+
+export function getDatabaseDiagnostics() {
+  return {
+    postgresConfigured: isPostgresConfigured(),
+    activeEngine: activeDbEngine,
+    postgresConnected: activeDbEngine === 'postgres',
+    postgresError: lastPostgresError,
+  };
 }
 
 /**
@@ -465,8 +477,13 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
         try {
           await pool.query(stmt);
         } catch (err: any) {
-          // Ignore harmless concurrent CREATE TABLE/INDEX IF NOT EXISTS races
-          if (err?.code === '23505' || err?.code === '42P07' || err?.code === '42710') {
+          // Ignore harmless concurrent CREATE TABLE/INDEX IF NOT EXISTS races or duplicate column notices
+          if (
+            err?.code === '23505' ||
+            err?.code === '42P07' ||
+            err?.code === '42710' ||
+            err?.code === '42701'
+          ) {
             continue;
           }
           throw err;
@@ -480,6 +497,15 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
 
   const schemaSql = loadSchemaSql();
   await client.executeDdl(schemaSql);
+  // Ensure optional columns exist if a pre-existing public.users table was created previously
+  await client.executeDdl(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS company TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT DEFAULT 'email';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
+  `);
+  lastPostgresError = null;
   console.log('[CanvrLab Database] Connected to Supabase PostgreSQL.');
   return client;
 }
@@ -567,10 +593,30 @@ export async function getDbClient(): Promise<DbClient> {
   dbClientInitPromise = (async (): Promise<DbClient> => {
     const pgUrl = resolvePostgresConnectionString();
     if (pgUrl) {
-      dbClientInstance = await initPostgresClient(pgUrl);
-    } else {
-      dbClientInstance = await initSqliteClient();
+      try {
+        dbClientInstance = await initPostgresClient(pgUrl);
+        activeDbEngine = 'postgres';
+        return dbClientInstance;
+      } catch (pgErr: any) {
+        const rawMsg = pgErr?.message || String(pgErr);
+        const needsPoolerHint =
+          rawMsg.includes('ENETUNREACH') ||
+          rawMsg.includes('ETIMEDOUT') ||
+          pgUrl.includes(':5432/');
+        lastPostgresError = needsPoolerHint
+          ? `${rawMsg} (Tip: On Vercel, use Supabase's Session/Transaction Pooler URI *.pooler.supabase.com:6543 instead of the direct IPv6 db.*.supabase.co:5432 URL.)`
+          : rawMsg;
+        console.error('[CanvrLab Database] PostgreSQL connection failed, falling back to SQLite:', lastPostgresError);
+        if (pgPoolInstance) {
+          try {
+            await pgPoolInstance.end();
+          } catch {}
+          pgPoolInstance = null;
+        }
+      }
     }
+    dbClientInstance = await initSqliteClient();
+    activeDbEngine = 'sqlite';
     return dbClientInstance;
   })();
 

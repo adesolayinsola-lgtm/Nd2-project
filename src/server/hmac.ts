@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import type { Role, User } from './types';
 
 // Use explicit HMAC/session secret, derive from server-only DB/Supabase secret across serverless invocations, or fall back to an ephemeral random secret.
 const EPHEMERAL_HMAC_FALLBACK = crypto.randomBytes(32).toString('hex');
@@ -6,7 +7,12 @@ const SERVER_SEED =
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_SECRET_KEY ||
   process.env.POSTGRES_URL ||
-  process.env.DATABASE_URL;
+  process.env.DATABASE_URL ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+  process.env.VERCEL_URL;
+
 const HMAC_SECRET =
   process.env.HMAC_SECRET ||
   process.env.SESSION_SECRET ||
@@ -20,6 +26,63 @@ export interface SignedDownloadToken {
   expires: number; // UNIX timestamp
   token: string;
   signature: string;
+}
+
+export interface SignedSessionPayload {
+  uid: string;
+  email: string;
+  name: string;
+  role: Role;
+  company?: string;
+  auth_provider?: 'email' | 'google' | 'guest';
+  exp: number; // UNIX timestamp in ms
+}
+
+export function signSessionToken(user: Pick<User, 'id' | 'email' | 'name' | 'role' | 'company' | 'auth_provider'>, ttlDays = 30): string {
+  const payload: SignedSessionPayload = {
+    uid: user.id,
+    email: String(user.email || '').toLowerCase().trim(),
+    name: user.name || 'Studio User',
+    role: user.role === 'client' ? 'client' : 'designer',
+    company: user.company,
+    auth_provider: (user.auth_provider as any) || 'email',
+    exp: Date.now() + ttlDays * 24 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', HMAC_SECRET)
+    .update(`session:${encoded}`)
+    .digest('base64url');
+  return `cl1.${encoded}.${sig}`;
+}
+
+export function verifySignedSessionToken(token: string): SignedSessionPayload | null {
+  if (!token || !token.startsWith('cl1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', HMAC_SECRET)
+      .update(`session:${encoded}`)
+      .digest('base64url');
+
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length === 0 || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+
+    const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SignedSessionPayload;
+    if (!decoded?.uid || !decoded?.email || !decoded?.exp || Date.now() > decoded.exp) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
 }
 
 export function generateMasterDownloadToken(assetId: string, projectId: string, ttlSeconds = 900): SignedDownloadToken {

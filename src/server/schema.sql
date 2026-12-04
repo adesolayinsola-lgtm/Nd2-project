@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS projects (
     client_phone TEXT,
     client_whatsapp TEXT,
     approval_stage TEXT NOT NULL DEFAULT 'awaiting_client_review' 
-        CHECK(approval_stage IN ('awaiting_client_review', 'changes_requested', 'approved')),
+        CHECK(approval_stage IN ('internal_review', 'awaiting_client_review', 'changes_requested', 'approved')),
     escrow_amount NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
     escrow_status TEXT NOT NULL DEFAULT 'pending'
         CHECK(escrow_status IN ('pending', 'funded', 'released', 'disputed')),
@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS annotations (
     box_width NUMERIC(6, 2),
     box_height NUMERIC(6, 2),
     freehand_path TEXT,
-    category TEXT NOT NULL DEFAULT 'visual' CHECK(category IN ('visual', 'copy', 'layout', 'color')),
+    category TEXT NOT NULL DEFAULT 'visual' CHECK(category IN ('visual', 'copy', 'layout', 'color', 'general')),
     priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low', 'medium', 'high', 'urgent')),
     resolution_status TEXT NOT NULL DEFAULT 'unresolved' CHECK(resolution_status IN ('unresolved', 'in_progress', 'resolved')),
     is_resolved BOOLEAN NOT NULL DEFAULT FALSE,
