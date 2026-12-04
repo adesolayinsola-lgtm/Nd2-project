@@ -1,10 +1,39 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, User, ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, User, ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle, Palette, UserCheck, Briefcase } from 'lucide-react';
 import { Theme } from '../types/theme';
 import { User as UserType, Role } from '../server/types';
 import { api } from '../api/client';
 import { saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
 import { INITIAL_DATA } from '../shared/seedData';
+
+type DemoAccountKey = 'designer' | 'client' | 'studio-lead';
+
+const DEMO_ACCOUNTS: Record<
+  DemoAccountKey,
+  { email: string; role: Role; name: string; badge: string; subtitle: string }
+> = {
+  designer: {
+    email: 'adesola@canvrlab.com',
+    role: 'designer',
+    name: 'Israel Adesola',
+    badge: 'Creator',
+    subtitle: 'adesola@canvrlab.com',
+  },
+  client: {
+    email: 'steven@okoromedia.ng',
+    role: 'client',
+    name: 'Steven Okoro',
+    badge: 'Client',
+    subtitle: 'steven@okoromedia.ng',
+  },
+  'studio-lead': {
+    email: 'adesolayinsola@gmail.com',
+    role: 'designer',
+    name: 'Adesola Yinsola',
+    badge: 'Studio Lead',
+    subtitle: 'adesolayinsola@gmail.com',
+  },
+};
 
 interface LoginPageProps {
   theme: Theme;
@@ -183,26 +212,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   // Quick Demo Access — bypasses the auth gate immediately, while syncing with backend when reachable
-  const handleQuickDemo = async (role: 'designer' | 'client') => {
+  const handleQuickDemo = async (accountKey: DemoAccountKey) => {
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
 
-    const demoEmail = role === 'designer' ? 'adesola@canvrlab.com' : 'steven@okoromedia.ng';
+    const account = DEMO_ACCOUNTS[accountKey];
     const seedUser =
-      INITIAL_DATA.users.find((u) => u.email === demoEmail) ||
-      INITIAL_DATA.users.find((u) => u.role === role) ||
+      INITIAL_DATA.users.find((u) => u.email === account.email) ||
+      INITIAL_DATA.users.find((u) => u.role === account.role) ||
       INITIAL_DATA.users[0];
 
     const demoUser: UserType = {
       ...seedUser,
-      role,
+      name: seedUser?.name || account.name,
+      email: account.email,
+      role: account.role,
     };
 
     try {
       // Best-effort quick backend session sync (1.5s cap so demo entry never stalls or blocks)
       const res = await Promise.race([
-        api.login({ email: demoEmail, password: 'canvrlab_demo_2026' }),
+        api.login({ email: account.email, password: 'canvrlab_demo_2026' }),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
       ]);
 
@@ -541,33 +572,58 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </form>
 
             {/* Quick Demo Credentials Footer */}
-            <div className={`mt-6 pt-5 border-t space-y-2 text-center ${
+            <div className={`mt-6 pt-5 border-t space-y-2.5 ${
               isDark ? 'border-stone-800/80' : 'border-stone-200'
             }`}>
-              <span className="text-[10px] font-mono uppercase font-bold text-stone-600 dark:text-stone-400 block">
+              <span className="text-[10px] font-mono uppercase font-bold text-stone-600 dark:text-stone-400 block text-center">
                 Instant Workspace Demo (No Login Required)
               </span>
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleQuickDemo('designer')}
-                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-50 ${
-                    isDark ? 'border-stone-800 bg-stone-900/60 hover:bg-stone-800 text-stone-300' : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700'
-                  }`}
-                >
-                  Creator: Israel Adesola
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleQuickDemo('client')}
-                  className={`w-full sm:w-auto px-3 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-50 ${
-                    isDark ? 'border-stone-800 bg-stone-900/60 hover:bg-stone-800 text-stone-300' : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700'
-                  }`}
-                >
-                  Client: Steven Okoro
-                </button>
+              <div className="grid grid-cols-1 gap-2">
+                {(['designer', 'client', 'studio-lead'] as DemoAccountKey[]).map((key) => {
+                  const item = DEMO_ACCOUNTS[key];
+                  const Icon = key === 'designer' ? Palette : key === 'client' ? UserCheck : Briefcase;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleQuickDemo(key)}
+                      className={`w-full px-3 py-2 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-50 flex items-center justify-between gap-2 group ${
+                        isDark
+                          ? 'border-stone-800 bg-stone-900/60 hover:bg-stone-800 hover:border-[#f97316]/50 text-stone-200'
+                          : 'border-stone-200 bg-stone-50 hover:bg-orange-50/50 hover:border-[#f97316]/50 text-stone-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                          key === 'client'
+                            ? 'bg-amber-500/15 text-amber-500'
+                            : 'bg-[#f97316]/15 text-[#f97316]'
+                        }`}>
+                          <Icon className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-heading font-bold truncate">
+                            {item.name}
+                          </div>
+                          <div className="text-[10px] font-mono text-stone-500 dark:text-stone-400 truncate">
+                            {item.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md border ${
+                          isDark
+                            ? 'border-stone-700 bg-stone-950 text-stone-300'
+                            : 'border-stone-200 bg-white text-stone-600'
+                        }`}>
+                          {item.badge}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#f97316] group-hover:translate-x-0.5 transition-all" />
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

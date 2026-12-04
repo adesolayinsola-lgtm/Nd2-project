@@ -706,17 +706,23 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   };
 
   // Instant Demo Bypass inside Profile drawer (works offline or if auth backend is unavailable)
-  const handleQuickDemoAccess = async (role: 'designer' | 'client') => {
+  const handleQuickDemoAccess = async (accountKey: 'designer' | 'client' | 'studio-lead') => {
     setAuthError(null);
     setAuthSuccessNotice(null);
     setAuthLoading(true);
 
-    const demoEmail = role === 'designer' ? 'adesola@canvrlab.com' : 'steven@okoromedia.ng';
+    const demoEmail =
+      accountKey === 'designer'
+        ? 'adesola@canvrlab.com'
+        : accountKey === 'client'
+        ? 'steven@okoromedia.ng'
+        : 'adesolayinsola@gmail.com';
+    const targetRole: Role = accountKey === 'client' ? 'client' : 'designer';
     const seedUser =
       INITIAL_DATA.users.find((u) => u.email === demoEmail) ||
-      INITIAL_DATA.users.find((u) => u.role === role) ||
+      INITIAL_DATA.users.find((u) => u.role === targetRole) ||
       INITIAL_DATA.users[0];
-    let resolvedUser: User = { ...seedUser, role };
+    let resolvedUser: User = { ...seedUser, email: demoEmail, role: targetRole };
 
     try {
       const res = await Promise.race([
@@ -1593,6 +1599,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     className="px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
                   >
                     Client: Steven
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={() => handleQuickDemoAccess('studio-lead')}
+                    className="col-span-2 px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Studio Lead: Adesola Yinsola
                   </button>
                 </div>
               </div>
