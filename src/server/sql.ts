@@ -14,6 +14,7 @@ import initSqlJs from 'sql.js';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import { Pool } from 'pg';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
@@ -27,28 +28,58 @@ export interface DbClient {
   save(): void;
 }
 
-function resolveServerDir(): string {
+function resolveProjectRootDirs(): string[] {
+  const dirs: string[] = [process.cwd()];
   try {
     if (typeof import.meta !== 'undefined' && import.meta.url) {
-      return path.dirname(fileURLToPath(import.meta.url));
+      const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+      // When running unbundled (`src/server/sql.ts`), `../..` is the repo root;
+      // when bundled into root `server.js`, `moduleDir` itself is the repo root.
+      dirs.push(moduleDir, path.resolve(moduleDir, '..', '..'));
     }
   } catch {
     // Fallback for CJS / bundled runtimes
   }
-  return path.resolve(process.cwd(), 'src', 'server');
+  return Array.from(new Set(dirs));
 }
 
-const SERVER_DIR = resolveServerDir();
+const ROOT_DIR_CANDIDATES = resolveProjectRootDirs();
 const IS_VERCEL = Boolean(process.env.VERCEL);
 
-const SEED_SQLITE_CANDIDATES = [
-  path.resolve(process.cwd(), 'data', 'canvrlab.sqlite'),
-  path.resolve(SERVER_DIR, '..', '..', 'data', 'canvrlab.sqlite'),
-];
+const SEED_SQLITE_CANDIDATES = ROOT_DIR_CANDIDATES.map((dir) =>
+  path.resolve(dir, 'data', 'canvrlab.sqlite')
+);
 
-const RUNTIME_SQLITE_FILE = IS_VERCEL
-  ? path.join('/tmp', 'canvrlab.sqlite')
-  : SEED_SQLITE_CANDIDATES[0];
+function isWritableSqliteTarget(filePath: string): boolean {
+  try {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.accessSync(dir, fs.constants.W_OK);
+    if (fs.existsSync(filePath)) {
+      fs.accessSync(filePath, fs.constants.W_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveRuntimeSqliteFile(): string {
+  const tmpSqlite = path.join(os.tmpdir(), 'canvrlab.sqlite');
+  if (IS_VERCEL) {
+    return tmpSqlite;
+  }
+  for (const candidate of SEED_SQLITE_CANDIDATES) {
+    if (isWritableSqliteTarget(candidate)) {
+      return candidate;
+    }
+  }
+  return tmpSqlite;
+}
+
+let activeSqliteFile = resolveRuntimeSqliteFile();
 
 const FALLBACK_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -240,15 +271,17 @@ function sanitizePgConnectionString(rawUrl: string): string {
   }
 }
 
-function resolvePostgresConnectionString(): string | null {
-  const candidates = [
-    process.env.DATABASE_URL,
+function resolvePostgresCandidates(): string[] {
+  const rawCandidates = [
     process.env.POSTGRES_URL,
     process.env.POSTGRES_PRISMA_URL,
+    process.env.DATABASE_URL,
     process.env.SUPABASE_DB_URL,
     process.env.POSTGRES_URL_NON_POOLING,
   ];
-  for (const raw of candidates) {
+
+  const valid: string[] = [];
+  for (const raw of rawCandidates) {
     const val = (raw || '').trim();
     if (!val) continue;
     if (!val.startsWith('postgres://') && !val.startsWith('postgresql://')) continue;
@@ -257,20 +290,43 @@ function resolvePostgresConnectionString(): string | null {
       val.includes('[YOUR-PASSWORD]') ||
       val.includes('db.your-')
     ) {
-      console.warn('[DB] Placeholder DATABASE_URL detected; falling back to local SQLite.');
+      console.warn('[DB] Placeholder Postgres URL detected; skipping candidate.');
       continue;
     }
-    return sanitizePgConnectionString(val);
+    const sanitized = sanitizePgConnectionString(val);
+    if (!valid.includes(sanitized)) {
+      valid.push(sanitized);
+    }
   }
-  return null;
+
+  // On serverless platforms like Vercel (IPv4-only), prefer Supabase Pooler / port 6543 URIs first
+  // to avoid direct IPv6 :5432 ENETUNREACH errors when multiple env vars are present.
+  return valid.sort((a, b) => {
+    const score = (u: string) => {
+      let s = 0;
+      if (u.includes('pooler.supabase.com')) s -= 2;
+      if (u.includes(':6543')) s -= 1;
+      return s;
+    };
+    return score(a) - score(b);
+  });
 }
 
 let lastPostgresError: string | null = null;
 let lastPostgresAttemptAt = 0;
 let activeDbEngine: 'postgres' | 'sqlite' | null = null;
+let pgUsersIdIsUuid = false;
+let pgProjectsIdIsUuid = false;
 
 export function isPostgresConfigured(): boolean {
-  return Boolean(resolvePostgresConnectionString());
+  return resolvePostgresCandidates().length > 0;
+}
+
+export function getPostgresIdColumnTypes() {
+  return {
+    usersIdIsUuid: pgUsersIdIsUuid,
+    projectsIdIsUuid: pgProjectsIdIsUuid,
+  };
 }
 
 export function getDatabaseDiagnostics() {
@@ -279,6 +335,8 @@ export function getDatabaseDiagnostics() {
     activeEngine: activeDbEngine,
     postgresConnected: activeDbEngine === 'postgres',
     postgresError: lastPostgresError,
+    usersIdIsUuid: pgUsersIdIsUuid,
+    projectsIdIsUuid: pgProjectsIdIsUuid,
   };
 }
 
@@ -335,10 +393,9 @@ function normalizeSqliteParams(params: any[] = []): any[] {
 }
 
 function loadSqlWasmBinary(): ArrayBuffer | undefined {
-  const candidates = [
-    path.resolve(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
-    path.resolve(SERVER_DIR, '..', '..', 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
-  ];
+  const candidates = ROOT_DIR_CANDIDATES.map((dir) =>
+    path.resolve(dir, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm')
+  );
 
   try {
     const reqUrl = typeof import.meta !== 'undefined' && import.meta.url ? import.meta.url : undefined;
@@ -364,10 +421,13 @@ function loadSqlWasmBinary(): ArrayBuffer | undefined {
 }
 
 function loadSchemaSql(): string {
-  const schemaCandidates = [
-    path.resolve(process.cwd(), 'src', 'server', 'schema.sql'),
-    path.resolve(SERVER_DIR, 'schema.sql'),
-  ];
+  const schemaCandidates: string[] = [];
+  for (const dir of ROOT_DIR_CANDIDATES) {
+    schemaCandidates.push(
+      path.resolve(dir, 'src', 'server', 'schema.sql'),
+      path.resolve(dir, 'schema.sql')
+    );
+  }
   for (const candidate of schemaCandidates) {
     try {
       if (fs.existsSync(candidate)) {
@@ -501,6 +561,18 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
           ) {
             continue;
           }
+          // If a pre-existing Supabase table uses UUID primary keys while schema DDL uses TEXT FKs,
+          // retry table creation without cross-type FK constraints so the app stays operational.
+          if (err?.code === '42804' || err?.code === '42830') {
+            const strippedStmt = stmt.replace(
+              /\s+REFERENCES\s+[a-zA-Z0-9_"]+\s*\([^)]+\)(?:\s+ON\s+DELETE\s+(?:CASCADE|SET\s+NULL|RESTRICT|NO\s+ACTION))?/gi,
+              ''
+            );
+            if (strippedStmt !== stmt) {
+              await pool.query(strippedStmt);
+              continue;
+            }
+          }
           throw err;
         }
       }
@@ -513,9 +585,12 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
   await pool.query('SELECT 1');
   const schemaSql = loadSchemaSql();
   await client.executeDdl(schemaSql);
-  // Ensure optional columns exist if a pre-existing public.users table was created previously
+  // Ensure required & optional columns exist if a pre-existing public.users table was created previously
   await client.executeDdl(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'designer';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS company TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
@@ -524,8 +599,22 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS portfolio_layout TEXT DEFAULT 'grid';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS portfolio_project_ids TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT DEFAULT 'email';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
   `);
+
+  try {
+    const colTypes = await pool.query(
+      `SELECT table_name, data_type FROM information_schema.columns
+       WHERE table_schema = 'public' AND column_name = 'id' AND table_name IN ('users', 'projects')`
+    );
+    pgUsersIdIsUuid = colTypes.rows.some((r: any) => r.table_name === 'users' && r.data_type === 'uuid');
+    pgProjectsIdIsUuid = colTypes.rows.some((r: any) => r.table_name === 'projects' && r.data_type === 'uuid');
+  } catch {
+    pgUsersIdIsUuid = false;
+    pgProjectsIdIsUuid = false;
+  }
+
   lastPostgresError = null;
   console.log('[CanvrLab Database] Connected to Supabase PostgreSQL.');
   return client;
@@ -534,22 +623,31 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
 async function initSqliteClient(): Promise<DbClient> {
   const SQL = await initSqlJsEngine();
 
-  const dir = path.dirname(RUNTIME_SQLITE_FILE);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+  activeSqliteFile = resolveRuntimeSqliteFile();
+  const dir = path.dirname(activeSqliteFile);
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  } catch {
+    activeSqliteFile = path.join(os.tmpdir(), 'canvrlab.sqlite');
+    const tmpDir = path.dirname(activeSqliteFile);
+    if (!fs.existsSync(tmpDir)) {
+      fs.mkdirSync(tmpDir, { recursive: true });
+    }
   }
 
   let db: SqlJsDatabase | null = null;
-  if (fs.existsSync(RUNTIME_SQLITE_FILE)) {
+  if (fs.existsSync(activeSqliteFile)) {
     try {
-      const fileBuffer = fs.readFileSync(RUNTIME_SQLITE_FILE);
+      const fileBuffer = fs.readFileSync(activeSqliteFile);
       db = new SQL.Database(fileBuffer);
     } catch (e) {
       console.warn('[SQL] Corrupt runtime database file, re-initializing:', e);
     }
   }
 
-  if (!db && IS_VERCEL) {
+  if (!db) {
     for (const seedPath of SEED_SQLITE_CANDIDATES) {
       if (fs.existsSync(seedPath)) {
         try {
@@ -628,11 +726,11 @@ async function initSqliteClient(): Promise<DbClient> {
 }
 
 export async function getDbClient(): Promise<DbClient> {
-  const pgUrl = resolvePostgresConnectionString();
+  const pgCandidates = resolvePostgresCandidates();
   if (dbClientInstance) {
     if (
       dbClientInstance.engine === 'sqlite' &&
-      pgUrl &&
+      pgCandidates.length > 0 &&
       Date.now() - lastPostgresAttemptAt > 30000
     ) {
       dbClientInstance = null;
@@ -644,29 +742,32 @@ export async function getDbClient(): Promise<DbClient> {
   if (dbClientInitPromise) return dbClientInitPromise;
 
   dbClientInitPromise = (async (): Promise<DbClient> => {
-    if (pgUrl) {
+    if (pgCandidates.length > 0) {
       lastPostgresAttemptAt = Date.now();
-      try {
-        dbClientInstance = await initPostgresClient(pgUrl);
-        activeDbEngine = 'postgres';
-        return dbClientInstance;
-      } catch (pgErr: any) {
-        const rawMsg = pgErr?.message || String(pgErr);
-        const needsPoolerHint =
-          rawMsg.includes('ENETUNREACH') ||
-          rawMsg.includes('ETIMEDOUT') ||
-          pgUrl.includes(':5432/');
-        lastPostgresError = needsPoolerHint
-          ? `${rawMsg} (Tip: On Vercel, use Supabase's Session/Transaction Pooler URI *.pooler.supabase.com:6543 instead of the direct IPv6 db.*.supabase.co:5432 URL.)`
-          : rawMsg;
-        console.error('[CanvrLab Database] PostgreSQL connection failed, falling back to SQLite:', lastPostgresError);
-        if (pgPoolInstance) {
-          try {
-            await pgPoolInstance.end();
-          } catch {}
-          pgPoolInstance = null;
+      for (const pgUrl of pgCandidates) {
+        try {
+          dbClientInstance = await initPostgresClient(pgUrl);
+          activeDbEngine = 'postgres';
+          return dbClientInstance;
+        } catch (pgErr: any) {
+          const rawMsg = pgErr?.message || String(pgErr);
+          const needsPoolerHint =
+            rawMsg.includes('ENETUNREACH') ||
+            rawMsg.includes('ETIMEDOUT') ||
+            pgUrl.includes(':5432/');
+          lastPostgresError = needsPoolerHint
+            ? `${rawMsg} (Tip: On Vercel, use Supabase's Session/Transaction Pooler URI *.pooler.supabase.com:6543 instead of the direct IPv6 db.*.supabase.co:5432 URL.)`
+            : rawMsg;
+          console.error('[CanvrLab Database] PostgreSQL candidate failed:', lastPostgresError);
+          if (pgPoolInstance) {
+            try {
+              await pgPoolInstance.end();
+            } catch {}
+            pgPoolInstance = null;
+          }
         }
       }
+      console.error('[CanvrLab Database] All PostgreSQL candidates failed, falling back to SQLite:', lastPostgresError);
     }
     dbClientInstance = await initSqliteClient();
     activeDbEngine = 'sqlite';
@@ -694,11 +795,23 @@ export function saveSqlDb() {
   try {
     const data = sqlDbInstance.export();
     const buffer = Buffer.from(data);
-    const dir = path.dirname(RUNTIME_SQLITE_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    try {
+      const dir = path.dirname(activeSqliteFile);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(activeSqliteFile, buffer);
+    } catch {
+      const fallbackTmp = path.join(os.tmpdir(), 'canvrlab.sqlite');
+      if (activeSqliteFile !== fallbackTmp) {
+        activeSqliteFile = fallbackTmp;
+        const tmpDir = path.dirname(fallbackTmp);
+        if (!fs.existsSync(tmpDir)) {
+          fs.mkdirSync(tmpDir, { recursive: true });
+        }
+        fs.writeFileSync(fallbackTmp, buffer);
+      }
     }
-    fs.writeFileSync(RUNTIME_SQLITE_FILE, buffer);
   } catch (err) {
     console.error('[SQL] Failed to write database to disk:', err);
   }

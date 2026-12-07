@@ -11,6 +11,7 @@
 
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -26,12 +27,18 @@ import {
 import { sqlService } from './src/server/sqlService';
 
 function resolveServerRoot(): string {
+  const candidates: string[] = [process.cwd()];
   try {
     if (typeof import.meta !== 'undefined' && import.meta.url) {
-      return path.dirname(fileURLToPath(import.meta.url));
+      candidates.unshift(path.dirname(fileURLToPath(import.meta.url)));
     }
   } catch {
     // Fallback for CJS / bundled runtimes
+  }
+  for (const dir of candidates) {
+    if (fs.existsSync(path.resolve(dir, 'dist')) || fs.existsSync(path.resolve(dir, 'package.json'))) {
+      return dir;
+    }
   }
   return process.cwd();
 }
@@ -303,9 +310,14 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
+    const indexHtml = path.resolve(distDir, 'index.html');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(distDir, 'index.html'));
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(503).send('Application build directory not found.');
+      }
     });
   }
 

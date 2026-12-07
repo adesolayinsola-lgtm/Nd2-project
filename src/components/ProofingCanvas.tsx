@@ -140,6 +140,59 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
     (watermarkPattern as any) || 'diagonal-grid'
   );
   const [isWatermarkMenuOpen, setIsWatermarkMenuOpen] = useState(false);
+
+  // Onion Layering Versioning (multi-version translucent canvas overlay)
+  const [isOnionMode, setIsOnionMode] = useState(false);
+  const [isOnionPanelOpen, setIsOnionPanelOpen] = useState(false);
+  const [selectedOnionAssetIds, setSelectedOnionAssetIds] = useState<string[]>([]);
+  const [onionOpacity, setOnionOpacity] = useState<number>(0.45);
+  const [activeLayerOpacity, setActiveLayerOpacity] = useState<number>(1.0);
+  const [onionBlendMode, setOnionBlendMode] = useState<'normal' | 'difference' | 'multiply'>('normal');
+  const [showGhostPins, setShowGhostPins] = useState<boolean>(true);
+  const [isPeekingOnion, setIsPeekingOnion] = useState<boolean>(false);
+
+  const projectAssets: Asset[] = Array.isArray(project.assets) ? project.assets : [];
+  const otherAssetVersions: Asset[] = projectAssets.filter((a) => a.id !== activeAsset?.id);
+  const activeOnionAssets: Asset[] = otherAssetVersions.filter((a) => selectedOnionAssetIds.includes(a.id));
+
+  useEffect(() => {
+    setSelectedOnionAssetIds((prev) => {
+      const validOtherIds = new Set(otherAssetVersions.map((a) => a.id));
+      const filtered = prev.filter((id) => validOtherIds.has(id));
+      if (isOnionMode && filtered.length === 0 && otherAssetVersions.length > 0) {
+        return [otherAssetVersions[otherAssetVersions.length - 1].id];
+      }
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [activeAsset?.id, projectAssets.length, isOnionMode]);
+
+  const toggleOnionMode = () => {
+    if (!isOnionMode) {
+      if (selectedOnionAssetIds.length === 0 && otherAssetVersions.length > 0) {
+        setSelectedOnionAssetIds([otherAssetVersions[otherAssetVersions.length - 1].id]);
+      }
+      setIsOnionMode(true);
+      setIsOnionPanelOpen(true);
+    } else {
+      setIsOnionMode(false);
+      setIsPeekingOnion(false);
+    }
+  };
+
+  const toggleOnionAsset = (assetId: string) => {
+    setSelectedOnionAssetIds((prev) => {
+      const exists = prev.includes(assetId);
+      const next = exists ? prev.filter((id) => id !== assetId) : [...prev, assetId];
+      if (next.length > 0) {
+        setIsOnionMode(true);
+      } else {
+        setIsOnionMode(false);
+        setIsPeekingOnion(false);
+      }
+      return next;
+    });
+  };
+
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [editModePinId, setEditModePinId] = useState<string | null>(null);
@@ -278,6 +331,8 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
       if (e.key === 'Escape') {
         setPendingCoords(null);
         setPopoverOffset({ x: 0, y: 0 });
+        setIsOnionPanelOpen(false);
+        setIsWatermarkMenuOpen(false);
       }
       if (e.key === 'p' || e.key === 'P') {
         if (!['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
@@ -287,6 +342,11 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
       if (e.key === 'h' || e.key === 'H') {
         if (!['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
           setToolMode('pan');
+        }
+      }
+      if (e.key === 'o' || e.key === 'O') {
+        if (!['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
+          setIsOnionPanelOpen((prev) => !prev);
         }
       }
     };
@@ -857,6 +917,27 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                   <span>Ver</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setIsOnionPanelOpen((prev) => !prev)}
+                className={`px-2 py-0.5 rounded-lg text-xs font-heading font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                  isOnionMode && activeOnionAssets.length > 0
+                    ? 'bg-[#f97316]/25 text-[#fb923c] border border-[#f97316]/50'
+                    : isOnionPanelOpen
+                    ? 'bg-[#585048] text-white'
+                    : 'text-stone-300 hover:text-white hover:bg-white/10'
+                }`}
+                title="Onion Layering Versioning [O]"
+              >
+                <Layers className="w-3 h-3" />
+                <span className="hidden sm:inline">Onion</span>
+                {isOnionMode && activeOnionAssets.length > 0 && (
+                  <span className="text-[10px] font-mono font-black tabular-nums px-1 rounded bg-[#f97316] text-white">
+                    {activeOnionAssets.length}
+                  </span>
+                )}
+              </button>
             </div>
 
             {/* Subtly Placed Stage Badge */}
@@ -1170,6 +1251,26 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                   {showPins ? <Eye className={iconSize} /> : <EyeOff className={iconSize} />}
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setIsOnionPanelOpen((prev) => !prev)}
+                  className={`${btnSize} flex items-center justify-center transition-all cursor-pointer relative ${
+                    isOnionMode && activeOnionAssets.length > 0
+                      ? 'bg-[#f97316]/25 text-[#fb923c] border border-[#f97316]/60 shadow-xs'
+                      : isOnionPanelOpen
+                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/50'
+                      : 'text-stone-400 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Onion Layering Versioning [O]"
+                >
+                  <Layers className={iconSize} />
+                  {isOnionMode && activeOnionAssets.length > 0 && (
+                    <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#f97316] text-[9px] font-mono font-black text-white flex items-center justify-center tabular-nums">
+                      {activeOnionAssets.length}
+                    </span>
+                  )}
+                </button>
+
                 {/* Watermark Popover Trigger */}
                 <div className="relative">
                   <button
@@ -1274,6 +1375,367 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
               : 'cursor-default'
           }`}
         >
+          {/* Floating Onion Layering Versioning Inspector Panel */}
+          {isOnionPanelOpen && (
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className={`${
+                isMobile
+                  ? 'fixed inset-x-3 bottom-16 z-40 max-h-[62vh] overflow-y-auto'
+                  : 'absolute top-3 right-3 z-40 w-80 max-h-[calc(100%-1.5rem)] overflow-y-auto'
+              } rounded-2xl border shadow-2xl p-4 space-y-3.5 text-xs select-none animate-in fade-in duration-150 ${
+                isDark
+                  ? 'bg-[#16110c]/95 border-stone-700/80 text-[#f7f2eb] backdrop-blur-xl'
+                  : 'bg-white/95 border-stone-200 text-[#1c1611] backdrop-blur-xl'
+              }`}
+            >
+              {/* Panel Header */}
+              <div className="flex items-center justify-between pb-2.5 border-b border-black/10 dark:border-white/10">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-[#f97316]/15 text-[#f97316] flex items-center justify-center">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="font-heading font-black text-xs leading-tight">Onion Layering</h4>
+                    <p className="text-[10px] opacity-65 font-mono">Version Stack &amp; Diff Overlay</p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={otherAssetVersions.length === 0}
+                    onClick={toggleOnionMode}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer disabled:opacity-40 ${
+                      isOnionMode && activeOnionAssets.length > 0
+                        ? 'bg-[#f97316] text-white shadow-xs'
+                        : isDark
+                        ? 'bg-stone-800 text-stone-300 hover:text-white'
+                        : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                    }`}
+                  >
+                    {isOnionMode && activeOnionAssets.length > 0 ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsOnionPanelOpen(false)}
+                    className="p-1 rounded-lg opacity-70 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                    title="Close Onion Panel"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {otherAssetVersions.length === 0 ? (
+                <div className={`p-3.5 rounded-xl border border-dashed text-center space-y-2.5 ${
+                  isDark ? 'border-stone-700 bg-black/20' : 'border-stone-300 bg-stone-50'
+                }`}>
+                  <p className="font-heading font-bold text-xs">Single Version Active</p>
+                  <p className="text-[11px] opacity-75 leading-relaxed">
+                    Upload a second revision to layer previous versions directly over the active canvas.
+                  </p>
+                  {currentRole === 'designer' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOnionPanelOpen(false);
+                        onOpenUploadVersion();
+                      }}
+                      className="w-full py-2 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Upload New Version</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Blend Mode Segmented Selector */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider opacity-75">
+                      <span>Layer Blend Mode</span>
+                      <span className="font-bold text-[#f97316]">
+                        {onionBlendMode === 'normal' ? 'Ghost Skin' : onionBlendMode === 'difference' ? 'Pixel Diff' : 'Trace'}
+                      </span>
+                    </div>
+                    <div className={`grid grid-cols-3 gap-1 p-1 rounded-xl border ${
+                      isDark ? 'bg-black/35 border-stone-800' : 'bg-stone-100 border-stone-200'
+                    }`}>
+                      {([
+                        { id: 'normal', label: 'Ghost' },
+                        { id: 'difference', label: 'Diff' },
+                        { id: 'multiply', label: 'Trace' },
+                      ] as const).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => {
+                            setOnionBlendMode(mode.id);
+                            if (!isOnionMode) toggleOnionMode();
+                          }}
+                          className={`py-1.5 rounded-lg text-[11px] font-heading font-bold transition-all cursor-pointer ${
+                            onionBlendMode === mode.id
+                              ? 'bg-[#f97316] text-white shadow-xs'
+                              : isDark
+                              ? 'text-stone-400 hover:text-white'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Opacity Sliders */}
+                  <div className={`p-3 rounded-xl border space-y-2.5 ${
+                    isDark ? 'bg-black/25 border-stone-800' : 'bg-stone-50 border-stone-200'
+                  }`}>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="opacity-80">Onion Ghost Opacity</span>
+                        <span className="font-bold text-[#f97316] tabular-nums">{Math.round(onionOpacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.08"
+                        max="1"
+                        step="0.02"
+                        value={onionOpacity}
+                        onChange={(e) => {
+                          setOnionOpacity(parseFloat(e.target.value));
+                          if (!isOnionMode) toggleOnionMode();
+                        }}
+                        className="w-full accent-[#f97316] cursor-pointer h-1.5"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="opacity-80">Active Top Opacity</span>
+                        <span className="font-bold tabular-nums">{Math.round(activeLayerOpacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.15"
+                        max="1"
+                        step="0.05"
+                        value={activeLayerOpacity}
+                        onChange={(e) => setActiveLayerOpacity(parseFloat(e.target.value))}
+                        className="w-full accent-stone-500 cursor-pointer h-1.5"
+                      />
+                    </div>
+
+                    {/* Quick Presets & A/B Peek */}
+                    <div className="flex items-center justify-between gap-1.5 pt-1">
+                      {[0.25, 0.5, 0.75].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setOnionOpacity(preset);
+                            if (!isOnionMode) toggleOnionMode();
+                          }}
+                          className={`flex-1 py-1 rounded-lg text-[10px] font-mono font-bold tabular-nums border transition-colors cursor-pointer ${
+                            Math.abs(onionOpacity - preset) < 0.03
+                              ? 'border-[#f97316] text-[#f97316] bg-[#f97316]/10'
+                              : isDark
+                              ? 'border-stone-800 text-stone-400 hover:text-white'
+                              : 'border-stone-200 text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          {Math.round(preset * 100)}%
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setIsPeekingOnion((p) => !p)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                          isPeekingOnion
+                            ? 'bg-amber-500 text-stone-950 border-amber-400'
+                            : isDark
+                            ? 'border-stone-700 text-stone-300 hover:bg-stone-800'
+                            : 'border-stone-300 text-stone-700 hover:bg-stone-200'
+                        }`}
+                        title="Solo selected onion version at 100% for instant A/B check"
+                      >
+                        {isPeekingOnion ? 'Peeking' : 'A/B Peek'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Version Layer Stack */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider opacity-75">
+                      <span>Version Stack ({projectAssets.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowGhostPins((p) => !p)}
+                        className={`text-[10px] font-bold cursor-pointer ${
+                          showGhostPins ? 'text-amber-500' : 'opacity-60 hover:opacity-100'
+                        }`}
+                      >
+                        {showGhostPins ? 'Ghost Pins: ON' : 'Ghost Pins: OFF'}
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                      {[...projectAssets]
+                        .sort((a, b) => b.version_number - a.version_number)
+                        .map((asset) => {
+                          const isActive = asset.id === activeAsset?.id;
+                          const isChecked = !isActive && isOnionMode && selectedOnionAssetIds.includes(asset.id);
+                          return (
+                            <div
+                              key={asset.id}
+                              onClick={() => {
+                                if (!isActive) toggleOnionAsset(asset.id);
+                              }}
+                              className={`p-2 rounded-xl border flex items-center justify-between gap-2 transition-all ${
+                                isActive
+                                  ? isDark
+                                    ? 'bg-[#f97316]/12 border-[#f97316]/50'
+                                    : 'bg-orange-50 border-[#f97316]/50'
+                                  : isChecked
+                                  ? isDark
+                                    ? 'bg-amber-500/10 border-amber-500/40 cursor-pointer'
+                                    : 'bg-amber-50 border-amber-400/50 cursor-pointer'
+                                  : isDark
+                                  ? 'bg-black/20 border-stone-800 hover:border-stone-700 cursor-pointer'
+                                  : 'bg-white border-stone-200 hover:border-stone-300 cursor-pointer'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {isActive ? (
+                                  <span className="w-4 h-4 rounded-md bg-[#f97316] text-white flex items-center justify-center shrink-0">
+                                    <Check className="w-3 h-3 stroke-[3]" />
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                                      isChecked
+                                        ? 'bg-amber-500 border-amber-500 text-stone-950'
+                                        : isDark
+                                        ? 'border-stone-600'
+                                        : 'border-stone-300'
+                                    }`}
+                                  >
+                                    {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono font-bold text-[11px] tabular-nums">
+                                      {asset.version_label}
+                                    </span>
+                                    {isActive && (
+                                      <span className="text-[9px] font-mono uppercase font-black text-[#f97316]">
+                                        Active
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] opacity-70 truncate max-w-[140px]">
+                                    {asset.file_name}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {!isActive && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onActivateAsset(asset.id);
+                                  }}
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 cursor-pointer transition-colors ${
+                                    isDark
+                                      ? 'bg-stone-800 hover:bg-[#f97316] text-stone-300 hover:text-white'
+                                      : 'bg-stone-100 hover:bg-[#f97316] text-stone-700 hover:text-white'
+                                  }`}
+                                  title={`Switch active canvas to ${asset.version_label}`}
+                                >
+                                  Set Active
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {/* Footer Action to Side-by-Side Diff Modal */}
+                  <div className="pt-1 flex items-center justify-between gap-2 border-t border-black/10 dark:border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOnionPanelOpen(false);
+                        onOpenCompareModal();
+                      }}
+                      className={`flex-1 py-1.5 px-2.5 rounded-xl border text-[11px] font-heading font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        isDark
+                          ? 'border-stone-700 hover:border-[#f97316] text-stone-200 hover:text-[#f97316]'
+                          : 'border-stone-200 hover:border-[#f97316] text-stone-700 hover:text-[#f97316]'
+                      }`}
+                    >
+                      <Columns className="w-3.5 h-3.5" />
+                      <span>Side-by-Side Diff</span>
+                    </button>
+
+                    {isOnionMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsOnionMode(false);
+                          setIsPeekingOnion(false);
+                        }}
+                        className="py-1.5 px-2.5 rounded-xl text-[11px] font-mono font-bold text-rose-500 hover:bg-rose-500/10 cursor-pointer transition-colors"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Active Onion Mode Status Chip (Non-blocking, top-left of canvas) */}
+          {isOnionMode && activeOnionAssets.length > 0 && (
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsOnionPanelOpen(true);
+              }}
+              className={`absolute top-3 left-3 lg:left-20 z-20 px-3 py-1.5 rounded-xl border shadow-lg text-[11px] font-mono font-bold flex items-center gap-2 cursor-pointer transition-all ${
+                isDark
+                  ? 'bg-[#1a1510]/90 border-[#f97316]/50 text-[#fb923c] backdrop-blur-md'
+                  : 'bg-white/90 border-[#f97316]/50 text-[#c2410c] backdrop-blur-md'
+              }`}
+              title="Click to adjust Onion Layering settings"
+            >
+              <Layers className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+              <span className="tabular-nums">
+                Onion: {activeOnionAssets.map((a) => a.version_label).join(' + ')} ({Math.round((isPeekingOnion ? 1 : onionOpacity) * 100)}% &bull;{' '}
+                {onionBlendMode === 'normal' ? 'Ghost' : onionBlendMode === 'difference' ? 'Diff' : 'Trace'})
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsOnionMode(false);
+                  setIsPeekingOnion(false);
+                }}
+                className="p-0.5 rounded hover:bg-black/15 dark:hover:bg-white/15 cursor-pointer"
+                title="Turn off Onion Layering"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
           
           {/* Zoom / Pan Stage Container - Moveable Artwork */}
           <div
@@ -1340,19 +1802,44 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                   ) : null}
                 </div>
               ) : (
-                <img
-                  ref={imageRef}
-                  src={activeAsset.preview_url}
-                  alt={activeAsset.file_name || 'Proof asset'}
-                  draggable={false}
-                  onLoad={() => setImageLoadError(false)}
-                  onError={() => setImageLoadError(true)}
-                  style={{
-                    maxHeight: dimensions.canvasMaxHeight,
-                    maxWidth: dimensions.canvasMaxWidth,
-                  }}
-                  className="w-auto h-auto object-contain pointer-events-none rounded-2xl block"
-                />
+                <div className="relative">
+                  <img
+                    ref={imageRef}
+                    src={activeAsset.preview_url}
+                    alt={activeAsset.file_name || 'Proof asset'}
+                    draggable={false}
+                    onLoad={() => setImageLoadError(false)}
+                    onError={() => setImageLoadError(true)}
+                    style={{
+                      maxHeight: dimensions.canvasMaxHeight,
+                      maxWidth: dimensions.canvasMaxWidth,
+                      opacity:
+                        isOnionMode && activeOnionAssets.length > 0
+                          ? isPeekingOnion
+                            ? 0.12
+                            : activeLayerOpacity
+                          : 1,
+                    }}
+                    className="w-auto h-auto object-contain pointer-events-none rounded-2xl block transition-opacity duration-150"
+                  />
+
+                  {/* Onion Layering Translucent Version Overlays */}
+                  {isOnionMode &&
+                    activeOnionAssets.map((onionAsset, layerIdx) => (
+                      <img
+                        key={onionAsset.id}
+                        src={onionAsset.preview_url}
+                        alt={`Onion layer ${onionAsset.version_label}`}
+                        draggable={false}
+                        style={{
+                          opacity: isPeekingOnion ? 1 : onionOpacity,
+                          mixBlendMode: onionBlendMode,
+                          zIndex: 4 + layerIdx,
+                        }}
+                        className="absolute inset-0 w-full h-full object-contain pointer-events-none rounded-2xl transition-opacity duration-150"
+                      />
+                    ))}
+                </div>
               )}
 
               {/* 3. Subtle Watermark Overlay */}
@@ -1439,6 +1926,28 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                     strokeLinejoin="round"
                   />
                 </svg>
+              )}
+
+              {/* 5b. Onion Layer Ghost Pins (from stacked comparison versions) */}
+              {showPins && showGhostPins && isOnionMode && activeOnionAssets.length > 0 && (
+                <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 18 }}>
+                  {activeOnionAssets.flatMap((onionAsset) =>
+                    (onionAsset.annotations || []).map((ghostPin) => (
+                      <div
+                        key={`ghost_${onionAsset.id}_${ghostPin.id}`}
+                        style={{
+                          left: `${ghostPin.coord_x}%`,
+                          top: `${ghostPin.coord_y}%`,
+                        }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 opacity-65"
+                      >
+                        <div className="px-1.5 py-0.5 rounded-full border border-dashed border-sky-400 bg-sky-950/85 text-sky-200 text-[9px] font-mono font-bold whitespace-nowrap shadow-sm">
+                          {onionAsset.version_label} #{ghostPin.pin_number}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               )}
 
               {/* 6. Spatial Annotations Layer */}

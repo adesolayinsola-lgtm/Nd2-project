@@ -29,12 +29,19 @@ import { generateWatermarkedSvgOverlay } from './watermark';
 import { supabase, supabaseAdmin, checkServerSupabaseHealth } from './supabase';
 
 function resolveRootDir(): string {
+  const candidates: string[] = [process.cwd()];
   try {
     if (typeof import.meta !== 'undefined' && import.meta.url) {
-      return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+      const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+      candidates.push(moduleDir, path.resolve(moduleDir, '..', '..'));
     }
   } catch {
     // Fallback for CJS / bundled runtimes
+  }
+  for (const dir of candidates) {
+    if (fs.existsSync(path.resolve(dir, 'package.json')) || fs.existsSync(path.resolve(dir, 'dist'))) {
+      return dir;
+    }
   }
   return process.cwd();
 }
@@ -251,7 +258,8 @@ function safeTokenEquals(a: string, b: string): boolean {
 }
 
 app.use((req, _res, next) => {
-  if (!(req as any)._body && (req.body !== undefined || req.readableEnded)) {
+  // Only bypass express.json() when the host runtime (e.g., Vercel) actually pre-parsed req.body.
+  if (!(req as any)._body && req.body !== undefined) {
     if (Buffer.isBuffer(req.body)) {
       const raw = req.body.toString('utf8');
       try {
@@ -268,8 +276,6 @@ app.use((req, _res, next) => {
           // Leave string as-is if not JSON
         }
       }
-    } else if (req.body === undefined && req.readableEnded) {
-      req.body = {};
     }
     (req as any)._body = true;
   }
@@ -1314,7 +1320,8 @@ app.get('/api/auth/me', async (req, res) => {
 
 app.post('/api/auth/register', authRateLimiter, async (req, res) => {
   try {
-    const { name, email, password, role, company, avatar_url } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { name, email, password, role, company, avatar_url } = body;
     if (!email || !name || !password || String(password).length < 6) {
       return res.status(400).json({
         success: false,
@@ -1341,23 +1348,35 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
     const allowedRole = role === 'client' ? 'client' : 'designer';
     const resolvedCompany =
       sanitizeInput(company) || (allowedRole === 'designer' ? 'Creative Studio' : 'Client Organization');
-    let userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    let userId: string = crypto.randomUUID();
     let authProvider: 'email' | 'supabase' = 'email';
+    let justCreatedInSupabase = false;
+
+    const withAuthTimeout = <T,>(promise: Promise<T>, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out`)), 8000)
+        ),
+      ]);
 
     // Sync user registration into Supabase Auth when configured so accounts persist across deployments
     if (supabaseAdmin) {
       try {
-        const { data: sbData, error: sbError } = await supabaseAdmin.auth.admin.createUser({
-          email: cleanEmail,
-          password: String(password),
-          email_confirm: true,
-          user_metadata: {
-            full_name: cleanName,
-            role: allowedRole,
-            company: resolvedCompany,
-            avatar_url: avatar_url || '',
-          },
-        });
+        const { data: sbData, error: sbError } = await withAuthTimeout(
+          supabaseAdmin.auth.admin.createUser({
+            email: cleanEmail,
+            password: String(password),
+            email_confirm: true,
+            user_metadata: {
+              full_name: cleanName,
+              role: allowedRole,
+              company: resolvedCompany,
+              avatar_url: avatar_url || '',
+            },
+          }),
+          'Supabase Admin createUser'
+        );
 
         if (sbError) {
           const msgLower = (sbError.message || '').toLowerCase();
@@ -1375,6 +1394,7 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
         } else if (sbData?.user?.id) {
           userId = sbData.user.id;
           authProvider = 'supabase';
+          justCreatedInSupabase = true;
           try {
             await supabaseAdmin.from('profiles').upsert({
               id: userId,
@@ -1392,18 +1412,21 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
       }
     } else if (supabase) {
       try {
-        const { data: sbData, error: sbError } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password: String(password),
-          options: {
-            data: {
-              full_name: cleanName,
-              role: allowedRole,
-              company: resolvedCompany,
-              avatar_url: avatar_url || '',
+        const { data: sbData, error: sbError } = await withAuthTimeout<any>(
+          supabase.auth.signUp({
+            email: cleanEmail,
+            password: String(password),
+            options: {
+              data: {
+                full_name: cleanName,
+                role: allowedRole,
+                company: resolvedCompany,
+                avatar_url: avatar_url || '',
+              },
             },
-          },
-        });
+          }),
+          'Supabase signUp'
+        );
         if (sbError) {
           const msgLower = (sbError.message || '').toLowerCase();
           if (msgLower.includes('already registered') || msgLower.includes('already exists')) {
@@ -1413,40 +1436,91 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
             });
           }
           console.warn('[Supabase Client Register Notice]:', sbError.message);
+        } else if (
+          sbData?.user?.id &&
+          Array.isArray(sbData.user.identities) &&
+          sbData.user.identities.length === 0
+        ) {
+          return res.status(409).json({
+            success: false,
+            error: 'An account with this email address already exists. Please log in.',
+          });
         } else if (sbData?.user?.id) {
           userId = sbData.user.id;
           authProvider = 'supabase';
+          justCreatedInSupabase = true;
         }
       } catch (sbErr: any) {
         console.warn('[Supabase Client Register Exception]:', sbErr?.message || sbErr);
       }
     }
 
-    const user = await sqlService.createUser({
-      id: userId,
-      name: cleanName,
-      email: cleanEmail,
-      password_hash: hashPassword(String(password)),
-      role: allowedRole,
-      company: resolvedCompany,
-      avatar_url: avatar_url || '',
-      auth_provider: authProvider,
-    });
+    const pwdHash = hashPassword(String(password));
+    let user: any = null;
+    try {
+      user = await sqlService.createUser({
+        id: userId,
+        name: cleanName,
+        email: cleanEmail,
+        password_hash: pwdHash,
+        role: allowedRole,
+        company: resolvedCompany,
+        avatar_url: avatar_url || '',
+        auth_provider: authProvider,
+      });
+    } catch (createErr: any) {
+      // If a Supabase DB trigger auto-inserted a stub user row when auth.users was created, update it cleanly
+      const isUniqueErr =
+        createErr?.code === '23505' ||
+        String(createErr?.message || '').toLowerCase().includes('unique') ||
+        String(createErr?.message || '').toLowerCase().includes('duplicate');
+      if (isUniqueErr && justCreatedInSupabase) {
+        const triggerUser =
+          (await sqlService.getUserById(userId)) ||
+          (await sqlService.getUserByEmail(cleanEmail));
+        if (triggerUser && (!triggerUser.password_hash || triggerUser.id === userId)) {
+          user = await sqlService.updateUser(triggerUser.id, {
+            name: cleanName,
+            role: allowedRole,
+            company: resolvedCompany,
+            avatar_url: avatar_url || '',
+            password_hash: pwdHash,
+          });
+          await sqlService.ensureUserWorkspaceTable(triggerUser.id);
+        } else {
+          throw createErr;
+        }
+      } else {
+        throw createErr;
+      }
+    }
+
+    if (!user) {
+      throw new Error('Failed to persist newly registered user record.');
+    }
 
     const token = signSessionToken(user);
     const ip = getClientIp(req);
     const userAgent = req.headers['user-agent'] || 'Browser';
-    await sqlService.createSession(user.id, token, ip, userAgent);
+    try {
+      await sqlService.createSession(user.id, token, ip, userAgent);
+    } catch (sessErr: any) {
+      console.warn('[Auth Register Session Notice]:', sessErr?.message || sessErr);
+    }
 
-    await sqlService.logAuditEvent({
-      userId: user.id,
-      actorName: user.name,
-      role: user.role,
-      eventType: 'auth.register',
-      description: `Registered new account (${user.role.toUpperCase()}) with email ${user.email}.`,
-      ipAddress: ip,
-      userAgent,
-    });
+    try {
+      await sqlService.logAuditEvent({
+        userId: user.id,
+        actorName: user.name,
+        role: user.role,
+        eventType: 'auth.register',
+        description: `Registered new account (${user.role.toUpperCase()}) with email ${user.email}.`,
+        ipAddress: ip,
+        userAgent,
+      });
+    } catch (auditErr: any) {
+      console.warn('[Auth Register Audit Notice]:', auditErr?.message || auditErr);
+    }
 
     const cookieCfg = getCookieConfig(req);
     res.cookie('canvrlab_session', token, cookieCfg);
@@ -1589,22 +1663,39 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
     const userAgent = req.headers['user-agent'] || 'Browser';
     const now = new Date().toISOString();
 
-    await sqlService.ensureUserWorkspaceTable(user.id);
-    await sqlService.backfillOwnerProjectsToVault(user.id);
-    await sqlService.updateUser(user.id, { last_login_at: now });
+    try {
+      await sqlService.ensureUserWorkspaceTable(user.id);
+      await sqlService.backfillOwnerProjectsToVault(user.id);
+    } catch (vaultErr: any) {
+      console.warn('[Auth Login Vault Notice]:', vaultErr?.message || vaultErr);
+    }
+
+    try {
+      await sqlService.updateUser(user.id, { last_login_at: now });
+    } catch {
+      // Non-blocking last_login_at update
+    }
 
     const token = signSessionToken(user);
-    await sqlService.createSession(user.id, token, ip, userAgent);
+    try {
+      await sqlService.createSession(user.id, token, ip, userAgent);
+    } catch (sessErr: any) {
+      console.warn('[Auth Login Session Notice]:', sessErr?.message || sessErr);
+    }
 
-    await sqlService.logAuditEvent({
-      userId: user.id,
-      actorName: user.name,
-      role: user.role,
-      eventType: 'auth.login',
-      description: `User authenticated successfully via credentials from ${ip}.`,
-      ipAddress: ip,
-      userAgent,
-    });
+    try {
+      await sqlService.logAuditEvent({
+        userId: user.id,
+        actorName: user.name,
+        role: user.role,
+        eventType: 'auth.login',
+        description: `User authenticated successfully via credentials from ${ip}.`,
+        ipAddress: ip,
+        userAgent,
+      });
+    } catch (auditErr: any) {
+      console.warn('[Auth Login Audit Notice]:', auditErr?.message || auditErr);
+    }
 
     const cookieCfg = getCookieConfig(req);
     res.cookie('canvrlab_session', token, cookieCfg);

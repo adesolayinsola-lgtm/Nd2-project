@@ -44,10 +44,14 @@ function hydratePreParsedVercelBody(req: any): void {
   if (req._body) return;
 
   // Vercel's @vercel/node runtime may pre-read the stream and attach req.body
-  // before Express runs; mark _body=true so express.json() does not fail
-  // trying to re-read an already-drained stream.
+  // before Express runs; only mark _body=true when req.body is genuinely present
+  // or the request has zero content-length and no unread stream data.
   const hasBodyProp = req.body !== undefined;
-  if (!hasBodyProp && !req.readableEnded) return;
+  const contentLength = Number(req.headers?.['content-length'] || 0);
+  const isEmptyDrainedStream =
+    !hasBodyProp && Boolean(req.readableEnded) && Number(req.readableLength || 0) === 0 && contentLength === 0;
+
+  if (!hasBodyProp && !isEmptyDrainedStream) return;
 
   if (Buffer.isBuffer(req.body)) {
     const raw = req.body.toString('utf8');
@@ -69,7 +73,7 @@ function hydratePreParsedVercelBody(req: any): void {
         // Keep string payload if not valid JSON
       }
     }
-  } else if (req.body === undefined && req.readableEnded) {
+  } else if (req.body === undefined) {
     req.body = {};
   }
 

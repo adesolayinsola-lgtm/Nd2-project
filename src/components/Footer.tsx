@@ -112,7 +112,9 @@ export const Footer: React.FC<FooterProps> = ({
             >
               {footerColumns.map((column) => (
                 <div key={column.heading} className="space-y-3.5">
-                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  <h3 className={`text-xs font-mono font-bold uppercase tracking-wider ${
+                    isDark ? 'text-[#b08968]' : 'text-[#3d2d22]'
+                  }`}>
                     {column.heading}
                   </h3>
                   <ul className="flex flex-col space-y-2.5">
@@ -163,7 +165,7 @@ export const Footer: React.FC<FooterProps> = ({
               <button
                 type="button"
                 onClick={() => navigateAndScroll('status')}
-                className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+                className="hover:text-[#f97316] transition-colors cursor-pointer"
               >
                 System Status
               </button>

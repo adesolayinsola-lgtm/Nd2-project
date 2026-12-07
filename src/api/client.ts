@@ -61,6 +61,17 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
   }
 }
 
+function extractErrorMessage(data: any): string {
+  if (!data || typeof data !== 'object') return '';
+  if (typeof data.error === 'string' && data.error.trim()) return data.error.trim();
+  if (data.error && typeof data.error === 'object' && typeof data.error.message === 'string') {
+    return data.error.message.trim();
+  }
+  if (typeof data.message === 'string' && data.message.trim()) return data.message.trim();
+  if (typeof data.msg === 'string' && data.msg.trim()) return data.msg.trim();
+  return '';
+}
+
 async function parseJsonSafe(res: Response, fallbackError = 'Request failed'): Promise<any> {
   const text = await res.text();
   if (!text) {
@@ -73,10 +84,14 @@ async function parseJsonSafe(res: Response, fallbackError = 'Request failed'): P
   try {
     return JSON.parse(text);
   } catch {
+    const titleMatch = text.match(/<title>([^<]+)<\/title>/i);
+    const hint = (titleMatch?.[1] || text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim().slice(0, 100);
     if (!res.ok) {
-      throw new Error(`${fallbackError} (HTTP ${res.status})`);
+      throw new Error(
+        `${fallbackError} (HTTP ${res.status}): ${hint || 'API returned an unexpected non-JSON response.'}`
+      );
     }
-    throw new Error('Server returned an unexpected non-JSON response.');
+    throw new Error(`${fallbackError}: Server returned an unexpected non-JSON response.`);
   }
 }
 
@@ -365,9 +380,10 @@ export const api = {
     });
     const data = await parseJsonSafe(res, 'Registration failed');
     if (!res.ok) {
-      const err = new Error(data.error || 'Registration failed');
+      const resolvedError = extractErrorMessage(data) || `Registration failed (HTTP ${res.status})`;
+      const err = new Error(resolvedError);
       (err as any).status = res.status;
-      (err as any).code = data.code;
+      (err as any).code = data.code || data.error?.code;
       throw err;
     }
     clearAllProjectCaches();
@@ -390,9 +406,10 @@ export const api = {
     });
     const data = await parseJsonSafe(res, 'Login failed');
     if (!res.ok) {
-      const err = new Error(data.error || 'Login failed');
+      const resolvedError = extractErrorMessage(data) || `Login failed (HTTP ${res.status})`;
+      const err = new Error(resolvedError);
       (err as any).status = res.status;
-      (err as any).code = data.code;
+      (err as any).code = data.code || data.error?.code;
       (err as any).details = data.details;
       throw err;
     }

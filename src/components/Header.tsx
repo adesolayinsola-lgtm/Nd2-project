@@ -79,6 +79,8 @@ export const Header: React.FC<HeaderProps> = ({
   // Resources Header Dropdown
   const [isResourcesMenuOpen, setIsResourcesMenuOpen] = useState(false);
   const resourcesBarRef = useRef<HTMLDivElement>(null);
+  const mobileResourcesBarRef = useRef<HTMLDivElement>(null);
+  const mobileResourcesBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setIsResourcesMenuOpen(false);
@@ -89,8 +91,12 @@ export const Header: React.FC<HeaderProps> = ({
 
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      const clickedTrigger = tabRefs.current.resources?.contains(target);
-      const clickedBar = resourcesBarRef.current?.contains(target);
+      const clickedTrigger =
+        tabRefs.current.resources?.contains(target) ||
+        mobileResourcesBtnRef.current?.contains(target);
+      const clickedBar =
+        resourcesBarRef.current?.contains(target) ||
+        mobileResourcesBarRef.current?.contains(target);
       if (!clickedTrigger && !clickedBar) {
         setIsResourcesMenuOpen(false);
       }
@@ -216,7 +222,7 @@ export const Header: React.FC<HeaderProps> = ({
       resizeObserver?.disconnect();
       window.removeEventListener('resize', updatePosition);
     };
-  }, [activeView, activeProject, isScrolled]);
+  }, [activeView, activeProject, isScrolled, dimensions.viewportWidth]);
 
   const navigateTo = (view: AppView) => {
     if (onNavigate) {
@@ -262,17 +268,17 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      style={{ height: `${outerHeight}px` }}
+      style={{ minHeight: `${outerHeight}px` }}
       className="sticky top-0 z-40 px-0 py-0 select-none pointer-events-none"
     >
       <div
         style={{
-          height: `${dimensions.headerHeight}px`,
+          minHeight: `${dimensions.headerHeight}px`,
           maxWidth: `${isScrolled ? floatingMaxWidthPx : fullWidthPx}px`,
           borderRadius: isScrolled ? (isMobile ? '22px' : '26px') : '0px',
           transform: `translate3d(0, ${isScrolled ? (isMobile ? 6 : 12) : 0}px, 0)`,
         }}
-        className={`relative w-full mx-auto backdrop-blur-md flex items-center justify-between gap-2 sm:gap-4 pointer-events-auto border will-change-[transform,max-width,border-radius] transition-[max-width,transform,border-radius,padding,background-color,border-color,box-shadow] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+        className={`relative w-full mx-auto backdrop-blur-md flex flex-col justify-center pointer-events-auto border will-change-[transform,max-width,border-radius] transition-[max-width,transform,border-radius,padding,background-color,border-color,box-shadow] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
           isScrolled
             ? 'px-3 sm:px-5 lg:px-7'
             : 'px-4 sm:px-6 lg:px-10'
@@ -286,9 +292,13 @@ export const Header: React.FC<HeaderProps> = ({
               : 'bg-white/95 border-transparent border-b-stone-200 shadow-2xs text-stone-900'
         }`}
       >
+        <div
+          style={{ height: `${dimensions.headerHeight}px` }}
+          className="w-full flex items-center justify-between gap-2 sm:gap-4"
+        >
         
         {/* Left Side: Menu Trigger, Brand Wordmark, Project Switcher & Navigation Tabs */}
-        <div className="flex items-center gap-3 sm:gap-5 shrink-0 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-4 lg:gap-5 shrink-0 min-w-0">
           
           {/* Studio Menu Drawer Trigger */}
           <button
@@ -391,7 +401,7 @@ export const Header: React.FC<HeaderProps> = ({
           {!activeProject && (
             <nav
               ref={navRef}
-              className={`relative hidden lg:flex items-center ${isLaptop ? 'gap-1 pl-3.5' : 'gap-1.5 pl-4'} border-l ${
+              className={`relative hidden md:flex items-center ${isLaptop ? 'gap-1 pl-3' : 'gap-1 lg:gap-1.5 pl-3 lg:pl-4'} border-l ${
                 isDark ? 'border-[#554c43]' : 'border-stone-200'
               }`}
             >
@@ -427,7 +437,7 @@ export const Header: React.FC<HeaderProps> = ({
                       onClick={() => setIsResourcesMenuOpen((prev) => !prev)}
                       aria-expanded={isResourcesMenuOpen}
                       aria-haspopup="menu"
-                      className={`relative z-10 h-9.5 ${isLaptop ? 'px-3' : 'px-3.5'} rounded-xl text-[13px] font-heading font-bold transition-colors duration-150 flex items-center justify-center gap-1.5 text-center leading-none cursor-pointer select-none whitespace-nowrap shrink-0 ${
+                      className={`relative z-10 h-9.5 px-2.5 lg:px-3.5 rounded-xl text-[12.5px] lg:text-[13px] font-heading font-bold transition-colors duration-150 flex items-center justify-center gap-1 lg:gap-1.5 text-center leading-none cursor-pointer select-none whitespace-nowrap shrink-0 ${
                         isActive || isResourcesMenuOpen
                           ? isDark ? 'text-[#f5efe8]' : 'text-black'
                           : isDark ? 'text-[#d6cec5] hover:text-white' : 'text-stone-600 hover:text-black'
@@ -450,7 +460,7 @@ export const Header: React.FC<HeaderProps> = ({
                       tabRefs.current[tab.id] = el;
                     }}
                     onClick={() => navigateTo(tab.id as AppView)}
-                    className={`relative z-10 h-9.5 ${isLaptop ? 'px-3' : 'px-3.5'} rounded-xl text-[13px] font-heading font-bold transition-colors duration-150 flex items-center justify-center text-center leading-none cursor-pointer select-none whitespace-nowrap shrink-0 ${
+                    className={`relative z-10 h-9.5 px-2.5 lg:px-3.5 rounded-xl text-[12.5px] lg:text-[13px] font-heading font-bold transition-colors duration-150 flex items-center justify-center text-center leading-none cursor-pointer select-none whitespace-nowrap shrink-0 ${
                       isActive
                         ? isDark ? 'text-[#f5efe8]' : 'text-black'
                         : isDark ? 'text-[#d6cec5] hover:text-white' : 'text-stone-600 hover:text-black'
@@ -522,14 +532,120 @@ export const Header: React.FC<HeaderProps> = ({
           )}
 
         </div>
+        </div>
 
-        {/* Connected & Centralized Horizontal Mini Bar Under the Main Header Bar */}
+        {/* Mobile / Compact Header Navigation Row (< md) so Dashboard, Portfolio, Product Tour & Resources remain visible */}
+        {!activeProject && (
+          <nav
+            aria-label="Compact primary navigation"
+            className={`flex md:hidden items-center justify-center gap-1 pt-1.5 pb-2 border-t overflow-x-auto no-scrollbar ${
+              isDark ? 'border-[#443a30]/80' : 'border-stone-200/80'
+            }`}
+          >
+            {NAV_TABS.map((tab) => {
+              const isActive =
+                activeView === tab.id ||
+                (tab.id === 'landing' && activeView === 'about') ||
+                (tab.id === 'resources' && RESOURCE_VIEWS.includes(activeView));
+
+              if (tab.id === 'resources') {
+                return (
+                  <button
+                    key={tab.id}
+                    ref={mobileResourcesBtnRef}
+                    type="button"
+                    onClick={() => setIsResourcesMenuOpen((prev) => !prev)}
+                    aria-expanded={isResourcesMenuOpen}
+                    aria-haspopup="menu"
+                    className={`h-8 px-2.5 rounded-lg text-xs font-heading font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      isActive || isResourcesMenuOpen
+                        ? isDark
+                          ? 'bg-[#585048] text-[#f5efe8] border border-[#6b6055]'
+                          : 'bg-stone-100 text-black border border-stone-300'
+                        : isDark
+                          ? 'text-[#d6cec5] hover:text-white'
+                          : 'text-stone-600 hover:text-black'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <ChevronDown
+                      className={`w-3 h-3 transition-transform duration-200 ${
+                        isResourcesMenuOpen ? 'rotate-180' : 'rotate-0'
+                      }`}
+                    />
+                  </button>
+                );
+              }
+
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => navigateTo(tab.id as AppView)}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-heading font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    isActive
+                      ? isDark
+                        ? 'bg-[#585048] text-[#f5efe8] border border-[#6b6055]'
+                        : 'bg-stone-100 text-black border border-stone-300'
+                      : isDark
+                        ? 'text-[#d6cec5] hover:text-white'
+                        : 'text-stone-600 hover:text-black'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {/* Compact Resources Mini Bar (< md) */}
+        {!activeProject && isResourcesMenuOpen && (
+          <div
+            ref={mobileResourcesBarRef}
+            role="menu"
+            aria-label="Resources horizontal navigation"
+            className={`flex md:hidden items-center justify-center flex-wrap gap-1 py-2 border-t ${
+              isDark ? 'border-[#443a30]/80' : 'border-stone-200/80'
+            }`}
+          >
+            {RESOURCE_LINKS.map((item) => {
+              const Icon = item.icon;
+              const isItemActive =
+                activeView === item.id ||
+                (activeView === 'resources' && item.id === 'docs');
+              return (
+                <button
+                  key={item.id}
+                  role="menuitem"
+                  type="button"
+                  onClick={() => {
+                    navigateTo(item.id);
+                    setIsResourcesMenuOpen(false);
+                  }}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-heading font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isItemActive
+                      ? 'bg-[#f97316] text-white shadow-xs'
+                      : isDark
+                        ? 'text-[#d6cec5] hover:bg-[#3a322a] hover:text-white'
+                        : 'text-stone-600 hover:bg-stone-100 hover:text-black'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isItemActive ? 'text-white' : 'opacity-80'}`} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Connected & Centralized Horizontal Mini Bar Under the Main Header Bar (md+) */}
         {!activeProject && (
           <div
             ref={resourcesBarRef}
             role="menu"
             aria-label="Resources horizontal navigation"
-            className={`hidden lg:block absolute left-1/2 -translate-x-1/2 top-full -mt-px w-max rounded-t-none rounded-b-[20px] border border-t-0 px-2 pt-1.5 pb-1.5 shadow-lg backdrop-blur-md z-50 origin-top transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`hidden md:block absolute left-1/2 -translate-x-1/2 top-full -mt-px w-max rounded-t-none rounded-b-[20px] border border-t-0 px-2 pt-1.5 pb-1.5 shadow-lg backdrop-blur-md z-50 origin-top transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isResourcesMenuOpen
                 ? 'opacity-100 translate-y-0 scale-y-100 pointer-events-auto'
                 : 'opacity-0 -translate-y-1.5 scale-y-95 pointer-events-none'

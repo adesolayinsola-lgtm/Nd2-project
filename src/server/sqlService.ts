@@ -10,7 +10,7 @@
  */
 
 import crypto from 'crypto';
-import { getDbClient, DbClient } from './sql';
+import { getDbClient, getPostgresIdColumnTypes, DbClient } from './sql';
 import {
   Project,
   Asset,
@@ -165,15 +165,32 @@ export const sqlService = {
       return tableName;
     }
 
-    await db.executeDdl(`
-      CREATE TABLE IF NOT EXISTS "${tableName}" (
-        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-        owner_user_id TEXT NOT NULL,
-        access_role TEXT NOT NULL DEFAULT 'owner',
-        auth_lock_hash TEXT NOT NULL,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
+    try {
+      await db.executeDdl(`
+        CREATE TABLE IF NOT EXISTS "${tableName}" (
+          project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+          owner_user_id TEXT NOT NULL,
+          access_role TEXT NOT NULL DEFAULT 'owner',
+          auth_lock_hash TEXT NOT NULL,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+    } catch (ddlErr: any) {
+      if (ddlErr?.code === '42804' || ddlErr?.code === '42P01' || ddlErr?.code === '42830') {
+        // Fallback when pre-existing Postgres `projects.id` has UUID type or schema differs
+        await db.executeDdl(`
+          CREATE TABLE IF NOT EXISTS "${tableName}" (
+            project_id TEXT PRIMARY KEY,
+            owner_user_id TEXT NOT NULL,
+            access_role TEXT NOT NULL DEFAULT 'owner',
+            auth_lock_hash TEXT NOT NULL,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+      } else {
+        throw ddlErr;
+      }
+    }
     if (db.engine === 'postgres') {
       ensuredPgTables.add(tableName);
     }
@@ -265,9 +282,15 @@ export const sqlService = {
 
   async getUserById(id: string): Promise<User | null> {
     const db = await getDbClient();
-    const row = await db.queryOne<any>('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
-    if (!row) return null;
-    return mapUserRow(row);
+    try {
+      const row = await db.queryOne<any>('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
+      if (!row) return null;
+      return mapUserRow(row);
+    } catch (err: any) {
+      // Pre-existing Supabase `users.id` UUID column rejects legacy non-UUID string IDs (`22P02`)
+      if (err?.code === '22P02') return null;
+      throw err;
+    }
   },
 
   async createUser(data: {
@@ -390,7 +413,7 @@ export const sqlService = {
   // --- SESSIONS ---
   async createSession(userId: string, token: string, ip?: string, userAgent?: string, ttlDays = 30): Promise<string> {
     const db = await getDbClient();
-    const id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const id = crypto.randomUUID();
     const now = new Date();
     const expires = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
 
@@ -444,7 +467,7 @@ export const sqlService = {
     userAgent?: string;
   }): Promise<AuditLog> {
     const db = await getDbClient();
-    const id = `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const id = crypto.randomUUID();
     const now = new Date().toISOString();
 
     await db.execute(
@@ -1814,55 +1837,67 @@ export const sqlService = {
 
   async seedInitialDataIfEmpty(initialData: { users: User[]; projects: Project[] }): Promise<void> {
     const db = await getDbClient();
-    const projRow = await db.queryOne<{ c: any }>('SELECT COUNT(*) as c FROM projects');
-    const projCount = Number(projRow?.c || 0);
-    const seedDesignerExists = Boolean(await this.getUserById('usr_designer_1'));
+    const { usersIdIsUuid, projectsIdIsUuid } = getPostgresIdColumnTypes();
+    if (db.engine === 'postgres' && (usersIdIsUuid || projectsIdIsUuid)) {
+      // Pre-existing Supabase tables use UUID primary keys; skip legacy string-ID demo seeding
+      // so user registration & login work immediately without 22P02 UUID cast errors.
+      return;
+    }
 
-    for (const u of initialData.users) {
-      const existing = (await this.getUserById(u.id)) || (await this.getUserByEmail(u.email));
-      if (!existing) {
-        await this.createUser({
-          id: u.id,
-          name: u.name,
-          email: u.email,
-          password_hash: 'hashed_password_canvrlab',
-          role: u.role,
-          company: u.company,
-          avatar_url: u.avatar_url,
-          auth_provider: u.auth_provider || 'email',
+    try {
+      const projRow = await db.queryOne<{ c: any }>('SELECT COUNT(*) as c FROM projects');
+      const projCount = Number(projRow?.c || 0);
+      const seedDesignerExists = Boolean(await this.getUserById('usr_designer_1'));
+
+      for (const u of initialData.users) {
+        const existing = (await this.getUserById(u.id)) || (await this.getUserByEmail(u.email));
+        if (!existing) {
+          await this.createUser({
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            password_hash: 'hashed_password_canvrlab',
+            role: u.role,
+            company: u.company,
+            avatar_url: u.avatar_url,
+            auth_provider: u.auth_provider || 'email',
+          });
+        } else {
+          await this.ensureUserWorkspaceTable(existing.id);
+        }
+      }
+
+      if (projCount === 0 && !seedDesignerExists) {
+        console.log(`[SQL Database:${db.engine}] Seeding initial workspace sample data...`);
+        for (const p of initialData.projects) {
+          await this.insertFullProject(p);
+        }
+
+        await this.saveBankAccount({
+          userId: 'usr_designer_1',
+          accountNumber: '0123456789',
+          bankCode: '058',
+          bankName: 'Guaranty Trust Bank (GTBank)',
+          accountName: 'Otuyelu Adeyiyinsola',
+          recipientCode: 'RCP_GTB_OTUYELU',
+          isVerified: true,
         });
-      } else {
-        await this.ensureUserWorkspaceTable(existing.id);
+
+        await this.logAuditEvent({
+          userId: 'usr_designer_1',
+          actorName: 'Lead Designer',
+          role: 'designer',
+          eventType: 'workspace.init',
+          description: 'Initialized CanvrLab studio workspace and uploaded Lumina Dynamics Brand Master Spec v1.0.',
+          ipAddress: '197.210.53.42',
+        });
       }
+
+      db.save();
+    } catch (seedErr: any) {
+      // Never block authentication or API endpoints if optional sample seeding encounters a pre-existing DB constraint
+      console.warn(`[SQL Database:${db.engine}] Non-fatal demo seed notice:`, seedErr?.message || seedErr);
     }
-
-    if (projCount === 0 && !seedDesignerExists) {
-      console.log(`[SQL Database:${db.engine}] Seeding initial workspace sample data...`);
-      for (const p of initialData.projects) {
-        await this.insertFullProject(p);
-      }
-
-      await this.saveBankAccount({
-        userId: 'usr_designer_1',
-        accountNumber: '0123456789',
-        bankCode: '058',
-        bankName: 'Guaranty Trust Bank (GTBank)',
-        accountName: 'Otuyelu Adeyiyinsola',
-        recipientCode: 'RCP_GTB_OTUYELU',
-        isVerified: true,
-      });
-
-      await this.logAuditEvent({
-        userId: 'usr_designer_1',
-        actorName: 'Lead Designer',
-        role: 'designer',
-        eventType: 'workspace.init',
-        description: 'Initialized CanvrLab studio workspace and uploaded Lumina Dynamics Brand Master Spec v1.0.',
-        ipAddress: '197.210.53.42',
-      });
-    }
-
-    db.save();
   },
 
   async resetUserDemoWorkspace(userId: string, initialData: { projects: Project[] }): Promise<Project[]> {
