@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, Lock, Mail, User, ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle, Palette, UserCheck, Briefcase } from 'lucide-react';
 import { Theme } from '../types/theme';
 import { User as UserType, Role } from '../server/types';
@@ -15,7 +15,7 @@ const DEMO_ACCOUNTS: Record<
   designer: {
     email: 'adesola@canvrlab.com',
     role: 'designer',
-    name: 'Israel Adesola',
+    name: 'Otuyelu Adeyiyinsola',
     badge: 'Creator',
     subtitle: 'adesola@canvrlab.com',
   },
@@ -69,45 +69,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Handle Google Auth
-  const handleGoogleLogin = async () => {
+  useEffect(() => {
+    setMode(initialMode);
     setErrorMsg(null);
-    const userEmail = email.trim().toLowerCase();
-    if (!userEmail || !userEmail.includes('@')) {
-      setErrorMsg('Please enter your Google account email before continuing with SSO.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const userName = userEmail.split('@')[0];
-      const formattedName = userName.charAt(0).toUpperCase() + userName.slice(1);
-
-      const res = await api.loginWithGoogle({
-        email: userEmail,
-        name: formattedName,
-        role: selectedRole,
-      });
-
-      if (!res?.user || !res?.token) {
-        throw new Error('Authentication server did not issue a valid session token.');
-      }
-
-      localStorage.removeItem('canvrlab_demo_mode');
-      saveSessionToken(res.token);
-      localStorage.removeItem('canvrlab_logged_out');
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-      setSuccessMsg(`Welcome, ${res.user.name}!`);
-      setTimeout(() => {
-        onAuthSuccess(res.user);
-      }, 300);
-    } catch (err: any) {
-      console.warn('[Google Sign-In Error]:', err);
-      setErrorMsg(err?.message || 'Google authentication failed. Please use your registered password or verify your email.');
-    } finally {
-      setLoading(false);
-    }
-  };
+    setSuccessMsg(null);
+  }, [initialMode]);
 
   // Handle Email + Password Sign In / Registration
   const handleSubmit = async (e: React.FormEvent) => {
@@ -198,20 +164,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     const cleanEmail = forgotEmail.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setErrorMsg('Please enter a valid email address.');
       return;
     }
 
     setLoading(true);
-    // Simulate secure recovery email dispatch with server verification
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await api.forgotPassword(cleanEmail);
       setForgotSuccess(true);
-    }, 600);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to process password recovery request.');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Quick Demo Access — bypasses the auth gate immediately, while syncing with backend when reachable
+  // Quick Demo Access — authenticates against backend first, with clean local fallback if offline
   const handleQuickDemo = async (accountKey: DemoAccountKey) => {
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -231,23 +200,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     };
 
     try {
-      // Best-effort quick backend session sync (1.5s cap so demo entry never stalls or blocks)
       const res = await Promise.race([
         api.login({ email: account.email, password: 'canvrlab_demo_2026' }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
       ]);
 
       if (res && res.user && res.token) {
         saveSessionToken(res.token);
-        localStorage.setItem('canvrlab_demo_mode', 'true');
+        localStorage.removeItem('canvrlab_demo_mode');
         localStorage.removeItem('canvrlab_logged_out');
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-        setSuccessMsg(`Demo session active as ${res.user.name} (${res.user.role})`);
+        setSuccessMsg(`Signed in as ${res.user.name} (${res.user.role})`);
         onAuthSuccess(res.user);
         return;
       }
     } catch {
-      // Bypass backend auth errors cleanly for demo workspace access
+      // Fall back to local demo preview only if backend is unreachable
     } finally {
       setLoading(false);
     }

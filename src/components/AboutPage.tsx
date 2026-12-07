@@ -8,6 +8,7 @@ interface AboutPageProps {
   onGoToPortfolio: () => void;
   onNewProject: () => void;
   theme: Theme;
+  embedded?: boolean;
 }
 
 export const AboutPage: React.FC<AboutPageProps> = ({
@@ -15,6 +16,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   onGoToPortfolio,
   onNewProject,
   theme,
+  embedded = false,
 }) => {
   const isDark = theme === 'dark';
   const [simCoord, setSimCoord] = useState<{ x: number; y: number }>({ x: 42.8, y: 35.4 });
@@ -79,20 +81,27 @@ export const AboutPage: React.FC<AboutPageProps> = ({
     }
   ];
 
-  return (
-    <div className={`min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
-      isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
-    }`}>
-      <div className="max-w-7xl mx-auto space-y-12 sm:space-y-16">
-        
-        {/* Hero Section */}
-        <div className={`p-6 sm:p-10 lg:p-12 rounded-3xl border relative overflow-hidden ${
-          isDark ? 'bg-[#120e0a] border-stone-800' : 'bg-white border-stone-200 shadow-sm'
-        }`}>
-          <div className="max-w-3xl space-y-4">
+  const content = (
+    <div id="about-project" className="space-y-12 sm:space-y-16">
+      {/* About Project Overview Section */}
+      <div className={`p-6 sm:p-10 lg:p-12 rounded-3xl border relative overflow-hidden ${
+        isDark ? 'bg-[#120e0a] border-stone-800' : 'bg-white border-stone-200 shadow-sm'
+      }`}>
+        <div className="max-w-3xl space-y-4">
+          {embedded ? (
+            <>
+              <div className="text-xs font-mono font-bold text-[#f97316] uppercase tracking-wider">
+                About the Project
+              </div>
+              <h2 className="text-2xl sm:text-4xl lg:text-5xl font-heading font-black tracking-tight">
+                Precision Proofing for High-Value <span className="text-[#f97316]">Digital Assets</span>
+              </h2>
+            </>
+          ) : (
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-heading font-black tracking-tight">
               Precision Proofing for High-Value <span className="text-[#f97316]">Digital Assets</span>
             </h1>
+          )}
 
             <p className={`text-sm sm:text-base font-medium leading-relaxed ${
               isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'
@@ -177,18 +186,32 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                       <div className="text-[11px] font-mono font-bold uppercase tracking-wider opacity-75">
                         Specification Invariants:
                       </div>
-                      <div className="space-y-1.5">
-                        {engine.specs.map((spec, sIdx) => (
-                          <div 
-                            key={sIdx}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-mono flex items-center gap-2 border ${
-                              isDark ? 'bg-[#18120c] border-stone-800/80 text-stone-300' : 'bg-stone-50 border-stone-200 text-stone-700'
-                            }`}
-                          >
-                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                            <span>{spec}</span>
-                          </div>
-                        ))}
+                      <div className="space-y-2">
+                        {engine.specs.map((spec, sIdx) => {
+                          const variantClasses =
+                            sIdx === 0
+                              ? 'bg-[#f97316] border-[#ea580c] text-white'
+                              : sIdx === 1
+                                ? 'bg-white border-stone-200 text-[#1c1611]'
+                                : 'bg-[#4e3b2e] border-[#3d2d22] text-[#faf6f1]';
+
+                          const checkColorClass =
+                            sIdx === 0
+                              ? 'text-white'
+                              : sIdx === 1
+                                ? 'text-emerald-600'
+                                : 'text-emerald-400';
+
+                          return (
+                            <div
+                              key={sIdx}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-mono font-semibold flex items-center gap-2.5 border ${variantClasses}`}
+                            >
+                              <Check className={`w-3.5 h-3.5 shrink-0 ${checkColorClass}`} />
+                              <span>{spec}</span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -350,13 +373,15 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           </div>
 
           {/* Project Team Members Cards */}
-          <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-mono font-bold uppercase tracking-wider text-[#f97316] flex items-center gap-2">
+          <div className="pt-5 border-t border-[#554c43]/20 dark:border-[#554c43]/40 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
                 <Users className="w-4 h-4" />
                 <span>Project Authors &amp; Engineering Team</span>
               </div>
-              <span className="text-xs font-mono opacity-60">Final Year Project Team</span>
+              <span className={`text-xs font-mono ${isDark ? 'text-[#c7b5a3]' : 'text-[#6b5645]'}`}>
+                Final Year Project Team
+              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
@@ -365,46 +390,48 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                   number: '01',
                   name: 'OTUYELU ADEYIYINSOLA ISRAEL',
                   matricNo: 'F/ND/24/3210126',
-                  role: 'Full-Stack Architecture & Canvas Engineering',
                 },
                 {
                   number: '02',
                   name: 'FALEYIMU COLLINS OLUWATOBI',
                   matricNo: 'F/ND/24/3210195',
-                  role: 'UI/UX Design Systems & State Architecture',
                 },
                 {
                   number: '03',
                   name: 'UBOH PATRICK OBIAJURU',
                   matricNo: 'F/ND/24/3210264',
-                  role: 'Escrow Ledger Protocol & Workflow Research',
                 },
               ].map((member) => (
                 <div
                   key={member.matricNo}
-                  className={`p-5 sm:p-6 rounded-2xl border transition-all ${
-                    isDark 
-                      ? 'bg-[#18120c] border-stone-800 hover:border-stone-700' 
-                      : 'bg-stone-50 border-stone-200 hover:border-stone-300'
+                  className={`relative overflow-hidden p-5 sm:p-6 rounded-2xl border backdrop-blur-md transition-all ${
+                    isDark
+                      ? 'bg-gradient-to-br from-[#2d2219]/95 via-[#1c150f]/95 to-[#120d09]/95 border-[#5a4738]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_-6px_rgba(0,0,0,0.55)] hover:border-emerald-500/45'
+                      : 'bg-gradient-to-br from-white via-[#faf6f0] to-[#efe7dc] border-[#d8cbbd] shadow-[inset_0_1px_0_rgba(255,255,255,0.98),0_10px_24px_-8px_rgba(62,46,33,0.14)] hover:border-emerald-600/40'
                   }`}
                 >
-                  <div className="flex items-center justify-between text-xs font-mono">
-                    <span className="font-bold text-[#f97316]">{member.number}</span>
-                    <span className="px-2 py-0.5 rounded-md font-bold text-[10px] bg-orange-500/10 text-[#f97316] border border-orange-500/20">
-                      {member.matricNo}
-                    </span>
-                  </div>
+                  {/* Specular top gloss reflection */}
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b ${
+                      isDark ? 'from-white/10 to-transparent' : 'from-white/75 to-transparent'
+                    }`}
+                  />
 
-                  <h4 className="font-heading font-black text-sm sm:text-base mt-3 tracking-tight">
-                    {member.name}
-                  </h4>
+                  <div className="relative z-10">
+                    <div className="flex items-center justify-between text-xs font-mono">
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        {member.number}
+                      </span>
+                    </div>
 
-                  <p className="text-[11px] font-mono opacity-70 mt-1">
-                    Matric No: <strong className="opacity-90">{member.matricNo}</strong>
-                  </p>
+                    <h4 className="font-heading font-black text-sm sm:text-base mt-3 tracking-tight">
+                      {member.name}
+                    </h4>
 
-                  <div className="mt-3 pt-3 border-t border-black/5 dark:border-white/5 text-[11px] font-medium opacity-80">
-                    {member.role}
+                    <p className={`text-xs font-mono mt-2 ${isDark ? 'text-[#c7b5a3]' : 'text-[#5c4838]'}`}>
+                      Matric No: <span className="font-bold">{member.matricNo}</span>
+                    </p>
                   </div>
                 </div>
               ))}
@@ -412,6 +439,19 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           </div>
         </div>
 
+      </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div className={`min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
+      isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
+    }`}>
+      <div className="max-w-7xl mx-auto">
+        {content}
       </div>
     </div>
   );

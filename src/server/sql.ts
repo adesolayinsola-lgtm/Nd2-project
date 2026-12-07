@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL CHECK(role IN ('designer', 'client', 'admin')),
   company TEXT,
   avatar_url TEXT,
+  bio TEXT,
+  headline TEXT,
+  portfolio_statement TEXT,
+  portfolio_layout TEXT DEFAULT 'grid',
+  portfolio_project_ids TEXT,
   auth_provider TEXT DEFAULT 'email',
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   last_login_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -227,7 +232,11 @@ function sanitizePgConnectionString(rawUrl: string): string {
     parsed.searchParams.delete('supa');
     return parsed.toString();
   } catch {
-    return rawUrl;
+    return rawUrl
+      .replace(/([?&])(sslmode|pgbouncer|supa)=[^&]*(&|$)/gi, (_m, sep, _k, tail) =>
+        sep === '?' && tail ? '?' : tail ? sep : ''
+      )
+      .replace(/[?&]$/, '');
   }
 }
 
@@ -257,6 +266,7 @@ function resolvePostgresConnectionString(): string | null {
 }
 
 let lastPostgresError: string | null = null;
+let lastPostgresAttemptAt = 0;
 let activeDbEngine: 'postgres' | 'sqlite' | null = null;
 
 export function isPostgresConfigured(): boolean {
@@ -425,6 +435,11 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
     connectionTimeoutMillis: 10000,
   });
 
+  pool.on('error', (err) => {
+    lastPostgresError = err?.message || 'Unexpected PostgreSQL pool error';
+    console.error('[CanvrLab Database] Idle PostgreSQL pool error:', lastPostgresError);
+  });
+
   pgPoolInstance = pool;
 
   const client: DbClient = {
@@ -495,6 +510,7 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
     },
   };
 
+  await pool.query('SELECT 1');
   const schemaSql = loadSchemaSql();
   await client.executeDdl(schemaSql);
   // Ensure optional columns exist if a pre-existing public.users table was created previously
@@ -502,6 +518,11 @@ async function initPostgresClient(connectionString: string): Promise<DbClient> {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS company TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS headline TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS portfolio_statement TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS portfolio_layout TEXT DEFAULT 'grid';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS portfolio_project_ids TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT DEFAULT 'email';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
   `);
@@ -546,6 +567,26 @@ async function initSqliteClient(): Promise<DbClient> {
   const schemaSql = loadSchemaSql();
   finalDb.run('PRAGMA foreign_keys = ON;');
   finalDb.run(schemaSql);
+  try {
+    const colsRes = finalDb.exec('PRAGMA table_info(users)');
+    const existingCols = new Set(
+      (colsRes[0]?.values || []).map((row) => String(row[1] || '').toLowerCase())
+    );
+    const optionalCols: Array<[string, string]> = [
+      ['bio', 'TEXT'],
+      ['headline', 'TEXT'],
+      ['portfolio_statement', 'TEXT'],
+      ['portfolio_layout', "TEXT DEFAULT 'grid'"],
+      ['portfolio_project_ids', 'TEXT'],
+    ];
+    for (const [col, def] of optionalCols) {
+      if (!existingCols.has(col)) {
+        finalDb.run(`ALTER TABLE users ADD COLUMN ${col} ${def};`);
+      }
+    }
+  } catch (migrationErr) {
+    console.warn('[SQL] Optional user column migration notice:', migrationErr);
+  }
   sqlDbInstance = finalDb;
 
   const client: DbClient = {
@@ -587,12 +628,24 @@ async function initSqliteClient(): Promise<DbClient> {
 }
 
 export async function getDbClient(): Promise<DbClient> {
-  if (dbClientInstance) return dbClientInstance;
+  const pgUrl = resolvePostgresConnectionString();
+  if (dbClientInstance) {
+    if (
+      dbClientInstance.engine === 'sqlite' &&
+      pgUrl &&
+      Date.now() - lastPostgresAttemptAt > 30000
+    ) {
+      dbClientInstance = null;
+      dbClientInitPromise = null;
+    } else {
+      return dbClientInstance;
+    }
+  }
   if (dbClientInitPromise) return dbClientInitPromise;
 
   dbClientInitPromise = (async (): Promise<DbClient> => {
-    const pgUrl = resolvePostgresConnectionString();
     if (pgUrl) {
+      lastPostgresAttemptAt = Date.now();
       try {
         dbClientInstance = await initPostgresClient(pgUrl);
         activeDbEngine = 'postgres';

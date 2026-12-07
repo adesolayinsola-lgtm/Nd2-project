@@ -7,6 +7,7 @@ interface PricingPageProps {
   onSelectPlan?: (planId: string) => void;
   onGoToDashboard: () => void;
   onNewProject: () => void;
+  embedded?: boolean;
 }
 
 export const PricingPage: React.FC<PricingPageProps> = ({
@@ -14,6 +15,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   onSelectPlan,
   onGoToDashboard,
   onNewProject,
+  embedded = false,
 }) => {
   const isDark = theme === 'dark';
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
@@ -121,10 +123,10 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   };
 
   return (
-    <div className={`min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
+    <div className={embedded ? '' : `min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
       isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
     }`}>
-      <div className="max-w-7xl mx-auto space-y-12 sm:space-y-16">
+      <div className={embedded ? 'space-y-10 sm:space-y-12' : 'max-w-7xl mx-auto space-y-12 sm:space-y-16'}>
         
         {/* Header & Billing Cycle Toggle */}
         <section className="text-center max-w-3xl mx-auto space-y-4 pt-4 sm:pt-6">

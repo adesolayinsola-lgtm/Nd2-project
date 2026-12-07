@@ -39,6 +39,17 @@ const LEGACY_REGISTERED_USERS_KEY = 'canvrlab_registered_users';
 
 let inMemorySessionToken: string | null = null;
 
+export function purgeLegacyTokenStorage(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(SESSION_COOKIE_NAME);
+    localStorage.removeItem(LEGACY_SESSION_COOKIE);
+    localStorage.removeItem('sb-token');
+  } catch {
+    // Non-blocking storage cleanup
+  }
+}
+
 export function getProjectsCacheKey(userId: string): string {
   const safeId = String(userId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
   return `${PROJECTS_CACHE_PREFIX}${safeId}`;
@@ -65,26 +76,10 @@ export function clearAllProjectCaches(): void {
 }
 
 export function getStoredSessionToken(): string | null {
+  purgeLegacyTokenStorage();
   if (inMemorySessionToken && inMemorySessionToken.trim()) {
     return inMemorySessionToken.trim();
   }
-
-  // 1. Check localStorage first (prioritized over potentially stale legacy cookies)
-  if (typeof localStorage !== 'undefined') {
-    const localVal = localStorage.getItem(SESSION_COOKIE_NAME) || localStorage.getItem(LEGACY_SESSION_COOKIE);
-    if (localVal && localVal.trim()) {
-      inMemorySessionToken = localVal.trim();
-      return inMemorySessionToken;
-    }
-  }
-
-  // 2. Check real browser cookie
-  const cookieVal = getCookie(SESSION_COOKIE_NAME) || getCookie(LEGACY_SESSION_COOKIE);
-  if (cookieVal && cookieVal.trim()) {
-    inMemorySessionToken = cookieVal.trim();
-    return inMemorySessionToken;
-  }
-
   return null;
 }
 
@@ -92,21 +87,15 @@ export function saveSessionToken(token: string): void {
   const cleanToken = (token || '').trim();
   if (!cleanToken) return;
   inMemorySessionToken = cleanToken;
-  setCookie(SESSION_COOKIE_NAME, cleanToken, 30);
-  setCookie(LEGACY_SESSION_COOKIE, cleanToken, 30);
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(SESSION_COOKIE_NAME, cleanToken);
-    localStorage.setItem(LEGACY_SESSION_COOKIE, cleanToken);
-  }
+  purgeLegacyTokenStorage();
 }
 
 export function clearSessionToken(): void {
   inMemorySessionToken = null;
   deleteCookie(SESSION_COOKIE_NAME);
   deleteCookie(LEGACY_SESSION_COOKIE);
+  purgeLegacyTokenStorage();
   if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(SESSION_COOKIE_NAME);
-    localStorage.removeItem(LEGACY_SESSION_COOKIE);
     localStorage.removeItem(USER_STORAGE_KEY);
   }
   clearAllProjectCaches();

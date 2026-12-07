@@ -52,12 +52,12 @@ function buildDeviceInfo(): DeviceInfo {
       dimensions: {
         viewportWidth: 1280,
         viewportHeight: 800,
-        headerHeight: 64,
+        headerHeight: 76,
         pagePaddingX: 32,
         pageMaxWidth: '1200px',
         canvasPadding: 32,
         canvasMaxWidth: '82vw',
-        canvasMaxHeight: 'calc(100dvh - 7.5rem)',
+        canvasMaxHeight: 'calc(100dvh - 8.25rem)',
         sidebarWidth: 352,
         toolbarLayout: 'left-island',
       },
@@ -100,16 +100,16 @@ function buildDeviceInfo(): DeviceInfo {
   const dimensions: DeviceScreenDimensions = {
     viewportWidth: width,
     viewportHeight: height,
-    headerHeight: isMobile ? 56 : 64,
+    headerHeight: isMobile ? 64 : isLaptop ? 76 : 80,
     pagePaddingX: isSmallMobile ? 12 : isMobile ? 16 : isTablet ? 24 : isLaptop ? 32 : 40,
     pageMaxWidth: isMobile || isTablet ? '100%' : isLaptop ? '1200px' : '1280px',
     canvasPadding: isSmallMobile ? 12 : isMobile ? 16 : isTablet ? 28 : isLaptop ? 32 : 48,
     canvasMaxWidth: isMobile ? '94vw' : isTablet ? '88vw' : isLaptop ? '82vw' : '84vw',
     canvasMaxHeight: isMobile
-      ? 'calc(100dvh - 13.5rem)'
+      ? 'calc(100dvh - 14rem)'
       : isCompactHeight
-      ? 'calc(100dvh - 7.5rem)'
-      : 'calc(100dvh - 7rem)',
+      ? 'calc(100dvh - 8.25rem)'
+      : 'calc(100dvh - 7.75rem)',
     sidebarWidth: isMobile ? width : isTablet ? 320 : isLaptop ? 352 : 384,
     toolbarLayout: isMobile ? 'bottom-dock' : 'left-island',
   };

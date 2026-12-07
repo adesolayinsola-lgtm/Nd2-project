@@ -22,6 +22,7 @@ import {
   clearSessionToken,
   clearAllProjectCaches,
   getProjectsCacheKey,
+  purgeLegacyTokenStorage,
   USER_STORAGE_KEY,
 } from './utils/cookie';
 import { Header, AppView } from './components/Header';
@@ -118,11 +119,12 @@ export default function App() {
   
   // Initial interface is null (no active project open initially)
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [loginInitialMode, setLoginInitialMode] = useState<'sign-in' | 'create-account'>('sign-in');
   const [currentView, setCurrentView] = useState<AppView>(() => {
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const pageParam = (urlParams.get('page') || urlParams.get('view')) as AppView | null;
-      if (pageParam && ['dashboard', 'landing', 'portfolio', 'statistics', 'about', 'pricing', 'docs', 'security', 'status', 'login'].includes(pageParam)) {
+      if (pageParam && ['dashboard', 'landing', 'portfolio', 'resources', 'statistics', 'about', 'pricing', 'docs', 'security', 'status', 'login'].includes(pageParam)) {
         return pageParam;
       }
     } catch {}
@@ -295,12 +297,13 @@ export default function App() {
     async function init() {
       try {
         setLoading(true);
+        purgeLegacyTokenStorage();
         const urlParams = new URLSearchParams(window.location.search);
         const token = urlParams.get('token');
         const reviewId = urlParams.get('review');
         const pageParam = (urlParams.get('page') || urlParams.get('view')) as AppView | null;
 
-        if (pageParam && ['dashboard', 'landing', 'portfolio', 'statistics', 'about', 'pricing', 'docs', 'security', 'status', 'login'].includes(pageParam)) {
+        if (pageParam && ['dashboard', 'landing', 'portfolio', 'resources', 'statistics', 'about', 'pricing', 'docs', 'security', 'status', 'login'].includes(pageParam)) {
           setCurrentView(pageParam);
         }
 
@@ -1509,6 +1512,10 @@ export default function App() {
           onSelectProject={(id) => openProjectCanvas(id)}
           onGoToDashboard={() => handleNavigate('dashboard')}
           onNavigate={handleNavigate}
+          onOpenAuth={(mode) => {
+            setLoginInitialMode(mode);
+            handleNavigate('login');
+          }}
           activeView={currentView}
           onResetDemo={handleResetDemo}
           onNewProject={handleOpenNewProject}
@@ -1623,7 +1630,7 @@ export default function App() {
               showToast(`Selected ${planId.toUpperCase()} tier. Invoice & checkout initialized.`, 'info');
             }}
           />
-        ) : currentView === 'docs' ? (
+        ) : currentView === 'docs' || currentView === 'resources' ? (
           /* Developer & Creator Documentation */
           <DocsPage
             theme={theme}
@@ -1648,6 +1655,7 @@ export default function App() {
           <LandingPage
             theme={theme}
             onGoToDashboard={() => handleNavigate('dashboard')}
+            onGoToPortfolio={() => handleNavigate('portfolio')}
             onExploreDemo={handleExploreCanvas}
             onNewProject={handleOpenNewProject}
             onOpenPricing={() => handleNavigate('pricing')}
@@ -1658,6 +1666,7 @@ export default function App() {
           /* Dedicated Login & Registration Page (Guarded for authenticated workspace isolation) */
           <LoginPage
             theme={theme}
+            initialMode={loginInitialMode}
             onAuthSuccess={(user) => syncAuthenticatedSession(user, true)}
             onBackToStudio={() => handleNavigate('landing')}
           />

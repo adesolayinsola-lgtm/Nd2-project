@@ -35,6 +35,10 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
   const token = getStoredSessionToken();
   const headers = new Headers(options.headers || {});
 
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+  }
+
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -439,6 +443,20 @@ export const api = {
     const data = await parseJsonSafe(res, 'Update user failed');
     if (!res.ok) throw new Error(data.error || 'Update user failed');
     return data.user;
+  },
+
+  async forgotPassword(email: string): Promise<{ success: boolean; message: string }> {
+    const res = await authFetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const data = await parseJsonSafe(res, 'Password reset request failed');
+    if (!res.ok) throw new Error(data.error || 'Password reset request failed');
+    return {
+      success: Boolean(data.success),
+      message: data.message || 'Recovery instructions dispatched.',
+    };
   },
 
   async fundEscrow(projectId: string, amount: number, txHash?: string): Promise<Project> {

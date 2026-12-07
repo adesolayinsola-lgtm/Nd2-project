@@ -13,6 +13,11 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL CHECK(role IN ('designer', 'client', 'admin')),
     company TEXT,
     avatar_url TEXT,
+    bio TEXT,
+    headline TEXT,
+    portfolio_statement TEXT,
+    portfolio_layout TEXT DEFAULT 'grid',
+    portfolio_project_ids TEXT,
     auth_provider TEXT DEFAULT 'email',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     last_login_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP

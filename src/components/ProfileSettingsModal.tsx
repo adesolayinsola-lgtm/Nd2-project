@@ -21,12 +21,11 @@ import {
   Layers,
   ChevronRight,
   ExternalLink,
-  Wifi,
   WifiOff,
 } from 'lucide-react';
 import { User, Role, Project } from '../server/types';
 import { Theme } from '../types/theme';
-import { supabase, checkSupabaseHealth } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import { api } from '../api/client';
 import { clearSessionToken, saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
 import { prepareImageDataUrl } from '../utils/imageUpload';
@@ -130,11 +129,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const authPasswordInputId = useId();
   const forgotEmailInputId = useId();
 
-  // Network & Database status
+  // Network status
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const [supabaseConnected, setSupabaseConnected] = useState<boolean>(true);
 
   // Helper to map friendly human-readable error messages and surface any server/database errors
   const formatAuthError = (err: any): string => {
@@ -224,30 +222,16 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   }, [initialUser, initialRole, projects, isLoggedOut, isOpen]);
 
-  // Network status and Supabase health monitoring
+  // Network status monitoring
   useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      checkSupabaseHealth().then((status) => {
-        setSupabaseConnected(status.connected);
-      });
-    };
-    const handleOffline = () => {
-      setIsOnline(false);
-      setSupabaseConnected(false);
-    };
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setIsOnline(false);
-      setSupabaseConnected(false);
-    } else {
-      checkSupabaseHealth().then((status) => {
-        setSupabaseConnected(status.connected);
-        if (!status.online) setIsOnline(false);
-      });
     }
 
     return () => {
@@ -256,7 +240,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     };
   }, []);
 
-  // Load active session from Supabase & listen to Auth state changes
+  // Load active session from Supabase only when no backend-authenticated initialUser is active
   useEffect(() => {
     let isSubscribed = true;
 
@@ -272,8 +256,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         return;
       }
 
+      if (initialUser) {
+        return;
+      }
+
       if (!supabase) {
-        if (!initialUser && isSubscribed) {
+        if (isSubscribed) {
           setIsAuthenticated(false);
           setViewState('auth');
         }
@@ -283,7 +271,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       try {
         const { data: { user: sbUser }, error } = await supabase.auth.getUser();
         if (error || !sbUser) {
-          if (!initialUser && isSubscribed) {
+          if (isSubscribed) {
             setIsAuthenticated(false);
             setViewState('auth');
           }
@@ -421,7 +409,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
         if (onAuthSuccess) onAuthSuccess(newUser);
         if (onSelectRole) onSelectRole(resolvedRole);
-      } else if (event === 'SIGNED_OUT') {
+      } else if (event === 'SIGNED_OUT' && !initialUser) {
         setActiveUser(null);
         setIsAuthenticated(false);
         setViewState('auth');
@@ -433,7 +421,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       isSubscribed = false;
       authListener?.subscription.unsubscribe();
     };
-  }, [initialUser, initialRole, onAuthSuccess, onSelectRole, projects]);
+  }, [initialUser, initialRole, isLoggedOut, onAuthSuccess, onSelectRole, projects]);
 
   // Handle drawer animations
   useEffect(() => {
@@ -559,35 +547,32 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         }
       }
 
-      // Update backend SQL user record permanently in database
+      let persistedUser: any = null;
       if (activeUser?.id) {
-        try {
-          await api.updateUser(activeUser.id, {
-            name: updatedName,
-            avatar_url: avatarUrlInput,
-            bio: bioInput,
-            headline: headlineInput,
-            portfolio_statement: portfolioStatement,
-            portfolio_layout: portfolioLayout,
-            portfolio_project_ids: selectedProjectIds,
-          });
-        } catch {
-          // Fallback
-        }
+        persistedUser = await api.updateUser(activeUser.id, {
+          name: updatedName,
+          avatar_url: avatarUrlInput,
+          bio: bioInput,
+          headline: headlineInput,
+          portfolio_statement: portfolioStatement,
+          portfolio_layout: portfolioLayout,
+          portfolio_project_ids: selectedProjectIds,
+        });
       }
 
       const updatedUser: User = {
         ...(activeUser || ({} as User)),
-        id: targetId || activeUser?.id || 'usr_current',
-        name: updatedName,
-        email: emailValue,
+        ...(persistedUser || {}),
+        id: persistedUser?.id || targetId || activeUser?.id || 'usr_current',
+        name: persistedUser?.name || updatedName,
+        email: persistedUser?.email || emailValue,
         role: currentRoleBadge,
-        avatar_url: avatarUrlInput,
-        bio: bioInput,
-        headline: headlineInput,
-        portfolio_statement: portfolioStatement,
-        portfolio_layout: portfolioLayout,
-        portfolio_project_ids: selectedProjectIds,
+        avatar_url: persistedUser?.avatar_url ?? avatarUrlInput,
+        bio: persistedUser?.bio ?? bioInput,
+        headline: persistedUser?.headline ?? headlineInput,
+        portfolio_statement: persistedUser?.portfolio_statement ?? portfolioStatement,
+        portfolio_layout: persistedUser?.portfolio_layout ?? portfolioLayout,
+        portfolio_project_ids: persistedUser?.portfolio_project_ids ?? selectedProjectIds,
       };
 
       try {
@@ -705,7 +690,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   };
 
-  // Instant Demo Bypass inside Profile drawer (works offline or if auth backend is unavailable)
+  // Instant Demo Access inside Profile drawer (syncs real backend session when reachable)
   const handleQuickDemoAccess = async (accountKey: 'designer' | 'client' | 'studio-lead') => {
     setAuthError(null);
     setAuthSuccessNotice(null);
@@ -723,23 +708,28 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       INITIAL_DATA.users.find((u) => u.role === targetRole) ||
       INITIAL_DATA.users[0];
     let resolvedUser: User = { ...seedUser, email: demoEmail, role: targetRole };
+    let backendSynced = false;
 
     try {
       const res = await Promise.race([
         api.login({ email: demoEmail, password: 'canvrlab_demo_2026' }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
       ]);
       if (res && res.user && res.token) {
         saveSessionToken(res.token);
+        localStorage.removeItem('canvrlab_demo_mode');
         resolvedUser = res.user;
+        backendSynced = true;
       }
     } catch {
-      // Bypass backend auth seamlessly
+      // Fallback to local demo preview only when backend is unreachable
     } finally {
       setAuthLoading(false);
     }
 
-    localStorage.setItem('canvrlab_demo_mode', 'true');
+    if (!backendSynced) {
+      localStorage.setItem('canvrlab_demo_mode', 'true');
+    }
     localStorage.removeItem('canvrlab_logged_out');
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolvedUser));
 
@@ -825,111 +815,21 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   };
 
-  // View B: Google Sign-In with Supabase OAuth & backend SSO verification
-  const handleGoogleSignIn = async () => {
-    setAuthLoading(true);
-    setAuthError(null);
-    setAuthSuccessNotice(null);
-
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setAuthError('User is offline: Google Sign-In requires an active internet connection.');
-      setAuthLoading(false);
-      return;
-    }
-
-    try {
-      if (!supabase) {
-        throw new Error('Supabase OAuth not configured; falling back to app SSO verification.');
-      }
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
-        },
-      });
-
-      if (error) {
-        throw error;
-      }
-    } catch {
-      try {
-        const sessionData = supabase ? (await supabase.auth.getSession()).data : null;
-        const accessToken = sessionData?.session?.access_token;
-        const userEmail = authEmail.trim().toLowerCase();
-
-        if (!accessToken && (!userEmail || !userEmail.includes('@'))) {
-          throw new Error('Please enter your Google account email or use standard email and password sign-in.');
-        }
-
-        const userName = userEmail ? userEmail.split('@')[0] : 'Studio User';
-        const formattedName = userName.charAt(0).toUpperCase() + userName.slice(1);
-
-        const gRes = await api.loginWithGoogle({
-          email: userEmail || undefined,
-          name: formattedName,
-          role: authSelectedRole === 'Creator' ? 'designer' : 'client',
-          access_token: accessToken || undefined,
-        });
-
-        if (!gRes?.user || !gRes?.token) {
-          throw new Error('Google sign-in could not be verified by the server.');
-        }
-
-        const googleUser: User = gRes.user;
-        localStorage.removeItem('canvrlab_demo_mode');
-        localStorage.removeItem('canvrlab_logged_out');
-        saveSessionToken(gRes.token);
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(googleUser));
-
-        setActiveUser(googleUser);
-        setIsAuthenticated(true);
-        setFullNameInput(googleUser.name);
-        setEmailValue(googleUser.email);
-        setAvatarUrlInput(googleUser.avatar_url || '');
-        setCurrentRoleBadge(googleUser.role);
-        setViewState('profile');
-
-        if (onAuthSuccess) onAuthSuccess(googleUser);
-        if (onSelectRole) onSelectRole(googleUser.role);
-
-        setAuthSuccessNotice(`Authenticated as ${googleUser.email} via Google Auth.`);
-        setTimeout(() => setAuthSuccessNotice(null), 2500);
-      } catch (fallbackErr: any) {
-        setAuthError(formatAuthError(fallbackErr));
-      }
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  // View B: Forgot Password (Sends email recovery link with polished feedback)
+  // View B: Forgot Password (Sends email recovery link via backend API)
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
 
-    const email = forgotPasswordEmail.trim();
-    if (!email) {
-      setAuthError('Please enter your account email address.');
+    const email = forgotPasswordEmail.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setAuthError('Please enter a valid account email address.');
       return;
     }
 
     setForgotPasswordLoading(true);
 
     try {
-      if (supabase) {
-        try {
-          await supabase.auth.resetPasswordForEmail(email, {
-            redirectTo: `${window.location.origin}/reset-password`,
-          });
-        } catch (sbErr) {
-          console.warn('Supabase reset password notice:', sbErr);
-        }
-      }
-
+      await api.forgotPassword(email);
       setForgotPasswordSuccess(true);
     } catch (err: any) {
       setAuthError(formatAuthError(err));

@@ -6,10 +6,12 @@ import { HowItWorksWorkflow } from './landing/HowItWorksWorkflow';
 import { FaqAccordion } from './landing/FaqAccordion';
 import { ConversionBanner } from './landing/ConversionBanner';
 import { ScrollReveal } from './landing/ScrollReveal';
+import { AboutPage } from './AboutPage';
 
 interface LandingPageProps {
   theme: Theme;
   onGoToDashboard: () => void;
+  onGoToPortfolio?: () => void;
   onExploreDemo: () => void;
   onNewProject: () => void;
   onOpenPricing: () => void;
@@ -20,6 +22,7 @@ interface LandingPageProps {
 export const LandingPage: React.FC<LandingPageProps> = ({
   theme,
   onGoToDashboard,
+  onGoToPortfolio,
   onExploreDemo,
   onNewProject,
   onOpenPricing,
@@ -95,7 +98,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           />
         </ScrollReveal>
 
-        {/* 5. FAQ Accordion Block */}
+        {/* 6. About the Project & Core Architecture */}
+        <ScrollReveal animation="fade-up" delay={0} duration={200}>
+          <AboutPage
+            embedded
+            theme={theme}
+            onGoToDashboard={onGoToDashboard}
+            onGoToPortfolio={onGoToPortfolio || onGoToDashboard}
+            onNewProject={onNewProject}
+          />
+        </ScrollReveal>
+
+        {/* 7. FAQ Accordion Block */}
         <ScrollReveal animation="fade-up" delay={0} duration={200}>
           <FaqAccordion 
             theme={theme} 

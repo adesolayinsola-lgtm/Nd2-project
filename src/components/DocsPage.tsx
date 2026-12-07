@@ -6,12 +6,14 @@ interface DocsPageProps {
   theme: Theme;
   onGoToDashboard: () => void;
   onNewProject: () => void;
+  embedded?: boolean;
 }
 
 export const DocsPage: React.FC<DocsPageProps> = ({
   theme,
   onGoToDashboard,
   onNewProject,
+  embedded = false,
 }) => {
   const isDark = theme === 'dark';
   const [searchQuery, setSearchQuery] = useState('');
@@ -109,10 +111,10 @@ export const DocsPage: React.FC<DocsPageProps> = ({
   };
 
   return (
-    <div className={`min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
+    <div className={embedded ? '' : `min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
       isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
     }`}>
-      <div className="max-w-7xl mx-auto space-y-8">
+      <div className={embedded ? 'space-y-8' : 'max-w-7xl mx-auto space-y-8'}>
         
         {/* Header Strip & Search Bar */}
         <section className={`p-6 sm:p-8 rounded-3xl border flex flex-col md:flex-row md:items-center justify-between gap-6 ${
@@ -155,58 +157,85 @@ export const DocsPage: React.FC<DocsPageProps> = ({
           </div>
         </section>
 
-        {/* 2-Column Documentation Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          {/* Left Navigation Sidebar */}
-          <aside className={`lg:col-span-3 p-5 rounded-[3px] border sticky top-20 space-y-6 text-xs ${
-            isDark ? 'bg-[#140f0a] border-stone-800' : 'bg-white border-stone-200 shadow-xs'
-          }`}>
-            {filteredNavCategories.length === 0 ? (
-              <div className="text-xs opacity-70 py-2">
-                No topics match &ldquo;{searchQuery}&rdquo;.
-              </div>
-            ) : (
-              filteredNavCategories.map((cat, cIdx) => (
-                <div key={cIdx} className="space-y-2">
-                  <div className="font-heading font-bold text-[11px] uppercase tracking-wider text-[#f97316]">
-                    {cat.title}
-                  </div>
-                  <div className="space-y-1">
-                    {cat.items.map((item) => {
-                      const isSelected = activeSection === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => handleSelectSection(item.id)}
-                          className={`w-full text-left px-3 py-2 rounded-[3px] font-heading font-medium transition-all flex items-center justify-between cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#f97316] text-white font-bold shadow-xs'
-                              : isDark ? 'text-stone-300 hover:bg-stone-800/60' : 'text-stone-700 hover:bg-stone-100'
-                          }`}
-                        >
-                          <span className="truncate">{item.label}</span>
-                          {isSelected && <ArrowRight className="w-3.5 h-3.5 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))
-            )}
+        {/* Embedded Horizontal Topic Quick-Jump Bar */}
+        {embedded && filteredNavCategories.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {filteredNavCategories.flatMap((cat) => cat.items).map((item) => {
+              const isSelected = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectSection(item.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-heading font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isSelected
+                      ? 'bg-[#f97316] text-white shadow-xs'
+                      : isDark
+                        ? 'bg-[#140f0a] border border-stone-800 text-stone-300 hover:text-white hover:border-stone-700'
+                        : 'bg-white border border-stone-200 text-stone-700 hover:text-stone-950 hover:border-stone-300'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-            <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-2">
-              <button
-                onClick={onNewProject}
-                className="w-full py-2.5 px-3 rounded-[3px] bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs text-center block transition-all shadow-xs active:scale-95 cursor-pointer"
-              >
-                + New Deliverable Project
-              </button>
-            </div>
-          </aside>
+        {/* Documentation Content Grid */}
+        <div className={embedded ? 'block' : 'grid grid-cols-1 lg:grid-cols-12 gap-8 items-start'}>
+          
+          {/* Left Navigation Sidebar (Standalone Mode Only) */}
+          {!embedded && (
+            <aside className={`lg:col-span-3 p-5 rounded-[3px] border sticky top-20 space-y-6 text-xs ${
+              isDark ? 'bg-[#140f0a] border-stone-800' : 'bg-white border-stone-200 shadow-xs'
+            }`}>
+              {filteredNavCategories.length === 0 ? (
+                <div className="text-xs opacity-70 py-2">
+                  No topics match &ldquo;{searchQuery}&rdquo;.
+                </div>
+              ) : (
+                filteredNavCategories.map((cat, cIdx) => (
+                  <div key={cIdx} className="space-y-2">
+                    <div className="font-heading font-bold text-[11px] uppercase tracking-wider text-[#f97316]">
+                      {cat.title}
+                    </div>
+                    <div className="space-y-1">
+                      {cat.items.map((item) => {
+                        const isSelected = activeSection === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            onClick={() => handleSelectSection(item.id)}
+                            className={`w-full text-left px-3 py-2 rounded-[3px] font-heading font-medium transition-all flex items-center justify-between cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#f97316] text-white font-bold shadow-xs'
+                                : isDark ? 'text-stone-300 hover:bg-stone-800/60' : 'text-stone-700 hover:bg-stone-100'
+                            }`}
+                          >
+                            <span className="truncate">{item.label}</span>
+                            {isSelected && <ArrowRight className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
+
+              <div className="pt-4 border-t border-black/10 dark:border-white/10 space-y-2">
+                <button
+                  onClick={onNewProject}
+                  className="w-full py-2.5 px-3 rounded-[3px] bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs text-center block transition-all shadow-xs active:scale-95 cursor-pointer"
+                >
+                  + New Deliverable Project
+                </button>
+              </div>
+            </aside>
+          )}
 
           {/* Right Main Documentation Body */}
-          <main className={`lg:col-span-9 p-6 sm:p-10 rounded-[3px] border space-y-10 ${
+          <main className={`${embedded ? 'w-full rounded-[24px]' : 'lg:col-span-9 rounded-[3px]'} p-6 sm:p-10 border space-y-10 ${
             isDark ? 'bg-[#140f0a] border-stone-800' : 'bg-white border-stone-200 shadow-xs'
           }`}>
             {normalizedQuery && (

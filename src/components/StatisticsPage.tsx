@@ -8,6 +8,7 @@ interface StatisticsPageProps {
   theme: Theme;
   onGoToDashboard: () => void;
   onOpenProject: (id: string) => void;
+  embedded?: boolean;
 }
 
 type Timeframe = 'week' | 'month' | 'year' | 'all';
@@ -17,6 +18,7 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
   theme,
   onGoToDashboard,
   onOpenProject,
+  embedded = false,
 }) => {
   const isDark = theme === 'dark';
   const [timeframe, setTimeframe] = useState<Timeframe>('month');
@@ -98,10 +100,10 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
   const maxRevenueInChart = Math.max(...chartData.map(d => d.revenue), 100000);
 
   return (
-    <div className={`min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
+    <div className={embedded ? '' : `min-h-[calc(100dvh-4rem)] p-4 sm:p-6 lg:p-10 transition-colors ${
       isDark ? 'bg-[#0a0705] text-[#f7f2eb]' : 'bg-[#faf9f6] text-[#1c1611]'
     }`}>
-      <div className="max-w-7xl mx-auto space-y-8 sm:space-y-10">
+      <div className={embedded ? 'space-y-8 sm:space-y-10' : 'max-w-7xl mx-auto space-y-8 sm:space-y-10'}>
         
         {/* Header Strip with Title & Timeframe Filters */}
         <div className={`p-6 sm:p-8 rounded-3xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-6 ${

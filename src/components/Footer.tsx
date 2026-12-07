@@ -23,95 +23,151 @@ export const Footer: React.FC<FooterProps> = ({
   const isDark = theme === 'dark';
   const [isTermsOpen, setIsTermsOpen] = useState(false);
 
-  const navLinks: Array<{ label: string; view: AppView }> = [
-    { label: 'Workspace', view: 'dashboard' },
-    { label: 'Portfolio', view: 'portfolio' },
-    { label: 'Pricing', view: 'pricing' },
-    { label: 'Docs', view: 'docs' },
-    { label: 'Security', view: 'security' },
-    { label: 'About', view: 'about' },
+  const footerColumns: Array<{
+    heading: string;
+    items: Array<{ label: string; onClick: () => void }>;
+  }> = [
+    {
+      heading: 'Workspace',
+      items: [
+        { label: 'Dashboard', onClick: () => navigateAndScroll('dashboard') },
+        { label: 'Portfolio', onClick: () => navigateAndScroll('portfolio') },
+        { label: 'Product Tour', onClick: () => navigateAndScroll('landing') },
+        { label: 'About Project', onClick: () => navigateAndScroll('about') },
+      ],
+    },
+    {
+      heading: 'Resources',
+      items: [
+        { label: 'Guide & Docs', onClick: () => navigateAndScroll('docs') },
+        { label: 'Security', onClick: () => navigateAndScroll('security') },
+        { label: 'Pricing', onClick: () => navigateAndScroll('pricing') },
+        { label: 'Statistics', onClick: () => navigateAndScroll('statistics') },
+      ],
+    },
+    {
+      heading: 'Platform & Account',
+      items: [
+        { label: 'System Status', onClick: () => navigateAndScroll('status') },
+        { label: 'Sign In / Register', onClick: () => navigateAndScroll('login') },
+        { label: 'Reviewed Terms', onClick: () => setIsTermsOpen(true) },
+        { label: 'New Project', onClick: onNewProject },
+      ],
+    },
   ];
+
+  function navigateAndScroll(view: AppView) {
+    onNavigate(view);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
 
   return (
     <>
       <footer
         className={`relative z-20 border-t transition-colors select-none ${
           isDark
-            ? 'bg-[#0a0705] border-stone-800/90 text-stone-400'
-            : 'bg-[#faf9f6] border-stone-200 text-stone-600'
+            ? 'bg-[#110c08] border-[#2e241b] text-[#c7b5a3]'
+            : 'bg-[#f4efe8] border-[#dfd5c7] text-[#4f4033]'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 flex flex-col lg:flex-row items-center justify-between gap-4">
-          {/* Left: Brand Identity + Copyright */}
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigate('landing')}
-              className="flex items-center font-heading font-extrabold text-sm tracking-tight cursor-pointer group"
-              title="CanvrLab Overview"
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-12 sm:py-16">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+            {/* Brand & Studio Summary */}
+            <div className="lg:col-span-4 space-y-4">
+              <button
+                type="button"
+                onClick={() => navigateAndScroll('landing')}
+                className="flex items-center font-heading font-extrabold text-xl tracking-tight cursor-pointer group"
+                title="CanvrLab Product Tour"
+              >
+                <span className={`${isDark ? 'text-[#f5efe8]' : 'text-[#1c1611]'} group-hover:text-[#f97316] transition-colors`}>
+                  Canvr
+                </span>
+                <span className="text-[#f97316]">Lab</span>
+              </button>
+
+              <p className={`text-sm leading-relaxed max-w-sm ${
+                isDark ? 'text-[#b7a390]' : 'text-[#5c4a3b]'
+              }`}>
+                Precision artwork proofing, sub-pixel coordinate pushpins, version diffing, and verified milestone escrow custody for creative teams.
+              </p>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onNewProject}
+                  className="px-4 py-2.5 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+                >
+                  + Create New Project
+                </button>
+              </div>
+            </div>
+
+            {/* Vertical Page Directory Columns */}
+            <nav
+              aria-label="Footer navigation"
+              className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-3 gap-8 sm:gap-10"
             >
-              <span className={`${isDark ? 'text-[#f5efe8]' : 'text-black'} group-hover:text-[#f97316] transition-colors`}>
-                Canvr
-              </span>
-              <span className="text-[#f97316]">Lab</span>
-            </button>
-            <span className="opacity-30 text-xs">&bull;</span>
-            <span className="text-[11px] font-mono">
-              &copy; {new Date().getFullYear()} CanvrLab
-            </span>
+              {footerColumns.map((column) => (
+                <div key={column.heading} className="space-y-3.5">
+                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    {column.heading}
+                  </h3>
+                  <ul className="flex flex-col space-y-2.5">
+                    {column.items.map((item) => (
+                      <li key={item.label}>
+                        <button
+                          type="button"
+                          onClick={item.onClick}
+                          className={`text-sm font-medium text-left transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:underline ${
+                            isDark
+                              ? 'text-[#ded3c7] hover:text-[#f97316]'
+                              : 'text-[#3a2d22] hover:text-[#f97316]'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </nav>
           </div>
 
-          {/* Center: Universal Single-Row Navigation */}
-          <nav
-            aria-label="Footer navigation"
-            className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-heading font-semibold"
-          >
-            {navLinks.map((item) => (
+          {/* Bottom Legal & Copyright Row */}
+          <div className={`mt-12 pt-6 border-t flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs font-mono ${
+            isDark ? 'border-[#2e241b] text-[#9e8b79]' : 'border-[#dfd5c7] text-[#6d5b4b]'
+          }`}>
+            <span>&copy; {new Date().getFullYear()} CanvrLab Studio. All rights reserved.</span>
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                key={item.view}
                 type="button"
-                onClick={() => onNavigate(item.view)}
-                className={`transition-colors cursor-pointer ${
-                  isDark ? 'hover:text-[#f5efe8]' : 'hover:text-black'
-                }`}
+                onClick={() => setIsTermsOpen(true)}
+                className="hover:text-[#f97316] transition-colors cursor-pointer"
               >
-                {item.label}
+                Terms of Service
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setIsTermsOpen(true)}
-              className={`transition-colors cursor-pointer ${
-                isDark ? 'hover:text-[#f5efe8]' : 'hover:text-black'
-              }`}
-            >
-              Terms
-            </button>
-          </nav>
-
-          {/* Right: Live Operational Status & Quick Action */}
-          <div className="flex items-center gap-4 text-[11px] font-mono shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigate('status')}
-              className={`inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                isDark ? 'hover:text-[#f5efe8]' : 'hover:text-black'
-              }`}
-              title="Inspect system status"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span>Operational</span>
-            </button>
-
-            <span className="opacity-30">&bull;</span>
-
-            <button
-              type="button"
-              onClick={onNewProject}
-              className="font-heading font-bold text-[#f97316] hover:text-[#ea580c] transition-colors cursor-pointer"
-            >
-              + New Project
-            </button>
+              <span aria-hidden="true">&middot;</span>
+              <button
+                type="button"
+                onClick={() => navigateAndScroll('security')}
+                className="hover:text-[#f97316] transition-colors cursor-pointer"
+              >
+                NDPR &amp; Security
+              </button>
+              <span aria-hidden="true">&middot;</span>
+              <button
+                type="button"
+                onClick={() => navigateAndScroll('status')}
+                className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+              >
+                System Status
+              </button>
+            </div>
           </div>
         </div>
       </footer>

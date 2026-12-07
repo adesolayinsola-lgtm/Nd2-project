@@ -26,7 +26,7 @@ import {
   verifySignedSessionToken,
 } from './hmac';
 import { generateWatermarkedSvgOverlay } from './watermark';
-import { supabase, supabaseAdmin } from './supabase';
+import { supabase, supabaseAdmin, checkServerSupabaseHealth } from './supabase';
 
 function resolveRootDir(): string {
   try {
@@ -211,10 +211,15 @@ function getCookieConfig(req: express.Request) {
     socketEncrypted = false;
   }
   const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const origin = String(req.headers.origin || '').toLowerCase();
+  const referer = String(req.headers.referer || '').toLowerCase();
   const isHttps =
     socketEncrypted ||
+    req.protocol === 'https' ||
     proto === 'https' ||
     proto.startsWith('https,') ||
+    origin.startsWith('https://') ||
+    referer.startsWith('https://') ||
     IS_VERCEL ||
     process.env.NODE_ENV === 'production';
 
@@ -446,8 +451,38 @@ export async function ensureDatabaseInitialized(): Promise<void> {
   return dbSeedPromise;
 }
 
-// Guarantee DB initialization before any /api route executes
-app.use('/api', async (_req, res, next) => {
+// Guarantee DB initialization & CSRF check for cookie-authenticated mutations
+app.use('/api', async (req, res, next) => {
+  const method = req.method.toUpperCase();
+  const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+  const isWebhook = req.path === '/webhooks/paystack' || req.originalUrl.startsWith('/api/webhooks/paystack');
+
+  if (isMutation && !isWebhook) {
+    const authHeader = req.headers.authorization;
+    const hasBearer = Boolean(authHeader && authHeader.startsWith('Bearer ') && authHeader.substring(7).trim());
+    const hasSessionCookie = Boolean(req.cookies?.canvrlab_session || req.cookies?.xivarlab_session);
+
+    if (!hasBearer && hasSessionCookie) {
+      const requestedWith = String(req.headers['x-requested-with'] || '');
+      const rawOrigin = String(req.headers.origin || req.headers.referer || '');
+      const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      let sameHostOrigin = false;
+      if (rawOrigin && rawHost) {
+        try {
+          sameHostOrigin = new URL(rawOrigin).host.toLowerCase() === rawHost.toLowerCase();
+        } catch {
+          sameHostOrigin = false;
+        }
+      }
+      if (requestedWith !== 'XMLHttpRequest' && !sameHostOrigin) {
+        return res.status(403).json({
+          success: false,
+          error: 'Cross-site request validation failed.',
+        });
+      }
+    }
+  }
+
   try {
     await ensureDatabaseInitialized();
     next();
@@ -633,6 +668,9 @@ app.patch('/api/projects/:id', async (req, res) => {
   try {
     const access = await authorizeProjectAccess(req, res, req.params.id);
     if (!access) return;
+    if (access.viaGuestToken || !access.authUser || access.project.designer_id !== access.authUser.id) {
+      return res.status(403).json({ success: false, error: 'Only the project owner can update contract details.' });
+    }
 
     const { client_name, client_company, client_email, client_phone, escrow_amount } = req.body;
     const updated = await sqlService.updateProjectReviewDetails(req.params.id, {
@@ -655,7 +693,7 @@ app.post('/api/projects/:id/assets', async (req, res) => {
   try {
     const access = await authorizeProjectAccess(req, res, req.params.id);
     if (!access) return;
-    if (access.viaGuestToken) {
+    if (access.viaGuestToken || !access.authUser || access.project.designer_id !== access.authUser.id) {
       return res.status(403).json({ success: false, error: 'Only the project owner can upload new asset versions.' });
     }
 
@@ -686,7 +724,7 @@ app.post('/api/projects/:id/assets/:assetId/activate', async (req, res) => {
   try {
     const access = await authorizeProjectAccess(req, res, req.params.id);
     if (!access) return;
-    if (access.viaGuestToken) {
+    if (access.viaGuestToken || !access.authUser || access.project.designer_id !== access.authUser.id) {
       return res.status(403).json({ success: false, error: 'Only the project owner can switch the active asset version.' });
     }
 
@@ -1285,6 +1323,9 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
     }
 
     const cleanEmail = String(email).toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    }
     const cleanName = sanitizeInput(name);
     if (!cleanName) {
       return res.status(400).json({ success: false, error: 'Please enter a valid full name.' });
@@ -1415,6 +1456,13 @@ app.post('/api/auth/register', authRateLimiter, async (req, res) => {
   } catch (error: any) {
     console.error('[Auth Register Error]:', error);
     const msg = error?.message || (typeof error === 'string' ? error : 'Internal registration failure');
+    if (error?.code === '23505' || msg.toLowerCase().includes('unique constraint') || msg.toLowerCase().includes('duplicate key')) {
+      return res.status(409).json({
+        success: false,
+        error: 'An account with this email address already exists. Please log in.',
+        code: 'EMAIL_EXISTS',
+      });
+    }
     res.status(500).json({
       success: false,
       error: `Server Error: ${msg}`,
@@ -1600,49 +1648,72 @@ app.get('/api/auth/supabase-config', (_req, res) => {
 
 app.get('/api/auth/supabase-health', async (_req, res) => {
   const start = Date.now();
-  const configuredUrl =
-    process.env.SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    '';
+  const health = await checkServerSupabaseHealth();
+  const latency = Date.now() - start;
 
-  if (!configuredUrl && !supabaseAdmin) {
+  if (!health.configured) {
     return res.json({
       success: true,
       configured: false,
       status: 'unconfigured',
       postgresConfigured: isPostgresConfigured(),
-      latencyMs: Date.now() - start,
+      authHealthy: false,
+      usersCount: null,
+      authError: null,
+      latencyMs: latency,
     });
   }
 
+  res.json({
+    success: true,
+    configured: true,
+    status: health.authHealthy ? 'connected' : 'degraded',
+    latencyMs: latency,
+    postgresConfigured: isPostgresConfigured(),
+    authHealthy: health.authHealthy,
+    usersCount: health.usersCount,
+    authError: health.error,
+  });
+});
+
+app.post('/api/auth/forgot-password', authRateLimiter, async (req, res) => {
   try {
-    let usersCount = null;
-    let authHealthy = false;
-    if (supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.auth.admin.listUsers();
-      if (!error && data) {
-        usersCount = data.users.length;
-        authHealthy = true;
+    const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    }
+
+    const existingUser = await sqlService.getUserByEmail(cleanEmail);
+    if (supabase) {
+      try {
+        const origin = String(req.headers.origin || '').replace(/\/$/, '');
+        await supabase.auth.resetPasswordForEmail(
+          cleanEmail,
+          origin ? { redirectTo: `${origin}/reset-password` } : undefined
+        );
+      } catch (sbErr: any) {
+        console.warn('[Password Reset Notice]:', sbErr?.message || sbErr);
       }
     }
-    const latency = Date.now() - start;
+
+    if (existingUser) {
+      await sqlService.logAuditEvent({
+        userId: existingUser.id,
+        actorName: existingUser.name,
+        role: existingUser.role,
+        eventType: 'auth.password_reset_requested',
+        description: `Password recovery requested for ${cleanEmail}.`,
+        ipAddress: getClientIp(req),
+      });
+    }
+
     res.json({
       success: true,
-      configured: true,
-      status: 'connected',
-      latencyMs: latency,
-      supabaseUrl: configuredUrl,
-      postgresConfigured: isPostgresConfigured(),
-      authHealthy,
-      usersCount,
+      message: 'If an account matches that email, password recovery instructions have been dispatched.',
     });
-  } catch (err: any) {
-    res.status(500).json({
-      success: false,
-      status: 'error',
-      error: err?.message || 'Supabase connectivity error',
-    });
+  } catch (error: any) {
+    console.error('[Forgot Password Error]:', error);
+    res.status(500).json({ success: false, error: 'Unable to process password recovery request.' });
   }
 });
 
@@ -1679,47 +1750,42 @@ app.post('/api/auth/logout', async (req, res) => {
 
 app.post('/api/auth/google', authRateLimiter, async (req, res) => {
   try {
-    const { email, name, avatar_url, role, access_token } = req.body;
-    let verifiedEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
-    let oauthVerified = false;
-
-    if (access_token && supabase) {
-      try {
-        const { data, error } = await supabase.auth.getUser(String(access_token));
-        if (!error && data?.user?.email) {
-          verifiedEmail = data.user.email.toLowerCase().trim();
-          oauthVerified = true;
-        }
-      } catch {
-        // Ignore verification exception
-      }
+    const { name, avatar_url, role, access_token } = req.body;
+    if (!access_token || !supabase) {
+      return res.status(401).json({
+        success: false,
+        error: 'Verified OAuth access token is required for Single Sign-On.',
+      });
     }
 
-    if (!verifiedEmail) {
-      return res.status(400).json({ success: false, error: 'Email is required.' });
+    const { data, error } = await supabase.auth.getUser(String(access_token));
+    if (error || !data?.user?.email) {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid or expired OAuth access token.',
+      });
     }
 
+    const sbUser = data.user;
+    const verifiedEmail = sbUser.email.toLowerCase().trim();
     const allowedRole = role === 'client' ? 'client' : 'designer';
     let user = await sqlService.getUserByEmail(verifiedEmail);
 
     if (!user) {
-      const userId = `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const resolvedName =
+        sanitizeInput(name) ||
+        sanitizeInput(sbUser.user_metadata?.full_name || sbUser.user_metadata?.name) ||
+        verifiedEmail.split('@')[0];
       user = await sqlService.createUser({
-        id: userId,
-        name: sanitizeInput(name) || verifiedEmail.split('@')[0],
+        id: sbUser.id || `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        name: resolvedName,
         email: verifiedEmail,
         role: allowedRole,
         company: 'CanvrLab Studio',
-        avatar_url: avatar_url || '',
+        avatar_url: avatar_url || sbUser.user_metadata?.avatar_url || '',
         auth_provider: 'google',
       });
     } else {
-      if (user.auth_provider === 'email' && user.password_hash && !oauthVerified) {
-        return res.status(403).json({
-          success: false,
-          error: 'This email account is protected by a password. Please sign in with your password.',
-        });
-      }
       await sqlService.ensureUserWorkspaceTable(user.id);
       await sqlService.backfillOwnerProjectsToVault(user.id);
     }
@@ -1762,6 +1828,22 @@ app.patch('/api/users/:id', async (req, res) => {
     if (req.body.name !== undefined) safeUpdates.name = sanitizeInput(req.body.name);
     if (req.body.company !== undefined) safeUpdates.company = sanitizeInput(req.body.company);
     if (req.body.avatar_url !== undefined) safeUpdates.avatar_url = String(req.body.avatar_url || '');
+    if (req.body.bio !== undefined) safeUpdates.bio = sanitizeInput(req.body.bio);
+    if (req.body.headline !== undefined) safeUpdates.headline = sanitizeInput(req.body.headline);
+    if (req.body.portfolio_statement !== undefined) {
+      safeUpdates.portfolio_statement = sanitizeInput(req.body.portfolio_statement);
+    }
+    if (
+      req.body.portfolio_layout !== undefined &&
+      ['grid', 'cards', 'minimal', 'featured'].includes(String(req.body.portfolio_layout))
+    ) {
+      safeUpdates.portfolio_layout = String(req.body.portfolio_layout);
+    }
+    if (Array.isArray(req.body.portfolio_project_ids)) {
+      safeUpdates.portfolio_project_ids = req.body.portfolio_project_ids
+        .map((id: any) => String(id).trim())
+        .filter(Boolean);
+    }
 
     const updated = await sqlService.updateUser(req.params.id, safeUpdates);
     if (!updated) return res.status(404).json({ success: false, error: 'User not found' });

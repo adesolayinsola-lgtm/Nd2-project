@@ -89,10 +89,49 @@ function generateTxHash(): string {
   return '0x' + crypto.randomBytes(20).toString('hex');
 }
 
-const VAULT_LOCK_SECRET =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const VAULT_SEED =
+  process.env.SESSION_SECRET ||
+  process.env.HMAC_SECRET ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.DATABASE_URL;
+
+const VAULT_LOCK_SECRET = VAULT_SEED
+  ? crypto.createHash('sha256').update(`canvrlab-vault:${VAULT_SEED}`).digest('hex')
+  : crypto.randomBytes(32).toString('hex');
 
 const ensuredPgTables = new Set<string>();
+
+function parsePortfolioIds(raw: any): string[] | undefined {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function mapUserRow(row: any): User {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    password_hash: row.password_hash || undefined,
+    role: row.role as Role,
+    company: row.company || undefined,
+    avatar_url: row.avatar_url || undefined,
+    bio: row.bio || undefined,
+    headline: row.headline || undefined,
+    portfolio_statement: row.portfolio_statement || undefined,
+    portfolio_layout: (row.portfolio_layout as any) || undefined,
+    portfolio_project_ids: parsePortfolioIds(row.portfolio_project_ids),
+    auth_provider: row.auth_provider || 'email',
+    created_at: row.created_at,
+    last_login_at: row.last_login_at,
+  };
+}
 
 export function getUserVaultTableName(userId: string): string {
   const safe = String(userId || '').replace(/[^a-zA-Z0-9_]/g, '_');
@@ -192,14 +231,25 @@ export const sqlService = {
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
 
-    const row = await db.queryOne<{ id: string }>(
+    const ownedRow = await db.queryOne<{ id: string }>(
       `SELECT p.id FROM projects p
        INNER JOIN "${tableName}" v ON v.project_id = p.id
        WHERE p.id = ? AND p.designer_id = ? AND v.owner_user_id = ?
        LIMIT 1`,
       [projectId, userId, userId]
     );
-    return Boolean(row?.id);
+    if (ownedRow?.id) return true;
+
+    const user = await this.getUserById(userId);
+    if (user?.email) {
+      const clientRow = await db.queryOne<{ id: string }>(
+        `SELECT id FROM projects WHERE id = ? AND LOWER(client_email) = LOWER(?) LIMIT 1`,
+        [projectId, user.email.trim()]
+      );
+      if (clientRow?.id) return true;
+    }
+
+    return false;
   },
 
   // --- USERS & AUTH ---
@@ -210,36 +260,14 @@ export const sqlService = {
       [email.trim()]
     );
     if (!row) return null;
-    return {
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      password_hash: row.password_hash || undefined,
-      role: row.role as Role,
-      company: row.company || undefined,
-      avatar_url: row.avatar_url || undefined,
-      auth_provider: row.auth_provider || 'email',
-      created_at: row.created_at,
-      last_login_at: row.last_login_at,
-    };
+    return mapUserRow(row);
   },
 
   async getUserById(id: string): Promise<User | null> {
     const db = await getDbClient();
     const row = await db.queryOne<any>('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
     if (!row) return null;
-    return {
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      password_hash: row.password_hash || undefined,
-      role: row.role as Role,
-      company: row.company || undefined,
-      avatar_url: row.avatar_url || undefined,
-      auth_provider: row.auth_provider || 'email',
-      created_at: row.created_at,
-      last_login_at: row.last_login_at,
-    };
+    return mapUserRow(row);
   },
 
   async createUser(data: {
@@ -250,15 +278,23 @@ export const sqlService = {
     role: Role;
     company?: string;
     avatar_url?: string;
+    bio?: string;
+    headline?: string;
+    portfolio_statement?: string;
+    portfolio_layout?: 'grid' | 'cards' | 'minimal' | 'featured';
+    portfolio_project_ids?: string[];
     auth_provider?: string;
   }): Promise<User> {
     const db = await getDbClient();
     const now = new Date().toISOString();
     const cleanEmail = data.email.toLowerCase().trim();
+    const portfolioIdsJson = Array.isArray(data.portfolio_project_ids)
+      ? JSON.stringify(data.portfolio_project_ids)
+      : null;
 
     await db.execute(
-      `INSERT INTO users (id, name, email, password_hash, role, company, avatar_url, auth_provider, created_at, last_login_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (id, name, email, password_hash, role, company, avatar_url, bio, headline, portfolio_statement, portfolio_layout, portfolio_project_ids, auth_provider, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.id,
         data.name,
@@ -267,6 +303,11 @@ export const sqlService = {
         data.role,
         data.company || null,
         data.avatar_url || null,
+        data.bio || null,
+        data.headline || null,
+        data.portfolio_statement || null,
+        data.portfolio_layout || 'grid',
+        portfolioIdsJson,
         data.auth_provider || 'email',
         now,
         now,
@@ -283,6 +324,11 @@ export const sqlService = {
       role: data.role,
       company: data.company,
       avatar_url: data.avatar_url,
+      bio: data.bio,
+      headline: data.headline,
+      portfolio_statement: data.portfolio_statement,
+      portfolio_layout: data.portfolio_layout || 'grid',
+      portfolio_project_ids: data.portfolio_project_ids,
       auth_provider: (data.auth_provider as any) || 'email',
       created_at: now,
       last_login_at: now,
@@ -298,12 +344,35 @@ export const sqlService = {
     const role = updates.role !== undefined ? updates.role : user.role;
     const company = updates.company !== undefined ? updates.company : user.company;
     const avatar_url = updates.avatar_url !== undefined ? updates.avatar_url : user.avatar_url;
+    const bio = updates.bio !== undefined ? updates.bio : user.bio;
+    const headline = updates.headline !== undefined ? updates.headline : user.headline;
+    const portfolio_statement =
+      updates.portfolio_statement !== undefined ? updates.portfolio_statement : user.portfolio_statement;
+    const portfolio_layout =
+      updates.portfolio_layout !== undefined ? updates.portfolio_layout : user.portfolio_layout || 'grid';
+    const portfolio_project_ids =
+      updates.portfolio_project_ids !== undefined
+        ? updates.portfolio_project_ids
+        : user.portfolio_project_ids;
     const password_hash = updates.password_hash !== undefined ? updates.password_hash : user.password_hash;
     const last_login_at = updates.last_login_at !== undefined ? updates.last_login_at : user.last_login_at;
 
     await db.execute(
-      `UPDATE users SET name = ?, role = ?, company = ?, avatar_url = ?, password_hash = ?, last_login_at = ? WHERE id = ?`,
-      [name, role, company || null, avatar_url || null, password_hash || null, last_login_at || null, id]
+      `UPDATE users SET name = ?, role = ?, company = ?, avatar_url = ?, bio = ?, headline = ?, portfolio_statement = ?, portfolio_layout = ?, portfolio_project_ids = ?, password_hash = ?, last_login_at = ? WHERE id = ?`,
+      [
+        name,
+        role,
+        company || null,
+        avatar_url || null,
+        bio || null,
+        headline || null,
+        portfolio_statement || null,
+        portfolio_layout || 'grid',
+        Array.isArray(portfolio_project_ids) ? JSON.stringify(portfolio_project_ids) : null,
+        password_hash || null,
+        last_login_at || null,
+        id,
+      ]
     );
     db.save();
     return await this.getUserById(id);
@@ -312,17 +381,10 @@ export const sqlService = {
   async getAllUsers(): Promise<User[]> {
     const db = await getDbClient();
     const rows = await db.query<any>('SELECT * FROM users ORDER BY created_at DESC');
-    return rows.map((obj) => ({
-      id: obj.id,
-      name: obj.name,
-      email: obj.email,
-      role: obj.role as Role,
-      company: obj.company || undefined,
-      avatar_url: obj.avatar_url || undefined,
-      auth_provider: obj.auth_provider || 'email',
-      created_at: obj.created_at,
-      last_login_at: obj.last_login_at,
-    }));
+    return rows.map((obj) => {
+      const { password_hash: _ignored, ...safe } = mapUserRow(obj);
+      return safe;
+    });
   },
 
   // --- SESSIONS ---
@@ -489,6 +551,18 @@ export const sqlService = {
     const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
+    const user = await this.getUserById(userId);
+
+    const conditions: string[] = [
+      `(p.designer_id = ? AND EXISTS (SELECT 1 FROM "${tableName}" vlt WHERE vlt.project_id = p.id AND vlt.owner_user_id = ?))`,
+    ];
+    const scopeParams: any[] = [userId, userId];
+
+    if (user?.email) {
+      conditions.push(`LOWER(p.client_email) = LOWER(?)`);
+      scopeParams.push(user.email.trim());
+    }
+    const projectScopeClause = `(${conditions.join(' OR ')})`;
 
     const countScalar = async (sql: string, params: any[]): Promise<number> => {
       const row = await db.queryOne<{ v: any }>(sql, params);
@@ -496,38 +570,38 @@ export const sqlService = {
     };
 
     const projectCount = await countScalar(
-      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ?`,
-      [userId, userId]
+      `SELECT COUNT(*) as v FROM projects p WHERE ${projectScopeClause}`,
+      scopeParams
     );
     const completedProjects = await countScalar(
-      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'approved'`,
-      [userId, userId]
+      `SELECT COUNT(*) as v FROM projects p WHERE ${projectScopeClause} AND p.approval_stage = 'approved'`,
+      scopeParams
     );
     const inReviewProjects = await countScalar(
-      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'awaiting_client_review'`,
-      [userId, userId]
+      `SELECT COUNT(*) as v FROM projects p WHERE ${projectScopeClause} AND p.approval_stage = 'awaiting_client_review'`,
+      scopeParams
     );
     const changesRequested = await countScalar(
-      `SELECT COUNT(*) as v FROM projects p INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id WHERE p.designer_id = ? AND vlt.owner_user_id = ? AND p.approval_stage = 'changes_requested'`,
-      [userId, userId]
+      `SELECT COUNT(*) as v FROM projects p WHERE ${projectScopeClause} AND p.approval_stage = 'changes_requested'`,
+      scopeParams
     );
 
     const revenueSettled = await countScalar(
-      `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id WHERE vlt.owner_user_id = ? AND t.status = 'released'`,
-      [userId]
+      `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN projects p ON p.id = t.project_id WHERE ${projectScopeClause} AND t.status = 'released'`,
+      scopeParams
     );
     const escrowCustody = await countScalar(
-      `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id WHERE vlt.owner_user_id = ? AND t.status IN ('funded', 'escrow_locked')`,
-      [userId]
+      `SELECT COALESCE(SUM(t.amount), 0) as v FROM transactions t INNER JOIN projects p ON p.id = t.project_id WHERE ${projectScopeClause} AND t.status IN ('funded', 'escrow_locked')`,
+      scopeParams
     );
 
     const totalPins = await countScalar(
-      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ?`,
-      [userId]
+      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN projects p ON p.id = a.project_id WHERE ${projectScopeClause}`,
+      scopeParams
     );
     const resolvedPins = await countScalar(
-      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN "${tableName}" vlt ON vlt.project_id = a.project_id WHERE vlt.owner_user_id = ? AND an.is_resolved = ?`,
-      [userId, true]
+      `SELECT COUNT(*) as v FROM annotations an INNER JOIN assets a ON a.id = an.asset_id INNER JOIN projects p ON p.id = a.project_id WHERE ${projectScopeClause} AND an.is_resolved = ?`,
+      [...scopeParams, true]
     );
     const openPins = totalPins - resolvedPins;
     const resolutionRate = totalPins > 0 ? Math.round((resolvedPins / totalPins) * 100) : 100;
@@ -628,22 +702,30 @@ export const sqlService = {
     const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
+    const user = await this.getUserById(userId);
 
-    const rows = projectId
-      ? await db.query<any>(
-          `SELECT t.* FROM transactions t
-           INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
-           WHERE vlt.owner_user_id = ? AND t.project_id = ?
-           ORDER BY t.created_at DESC`,
-          [userId, projectId]
-        )
-      : await db.query<any>(
-          `SELECT t.* FROM transactions t
-           INNER JOIN "${tableName}" vlt ON vlt.project_id = t.project_id
-           WHERE vlt.owner_user_id = ?
-           ORDER BY t.created_at DESC`,
-          [userId]
-        );
+    const conditions: string[] = [
+      `(p.designer_id = ? AND EXISTS (SELECT 1 FROM "${tableName}" vlt WHERE vlt.project_id = p.id AND vlt.owner_user_id = ?))`,
+    ];
+    const params: any[] = [userId, userId];
+
+    if (user?.email) {
+      conditions.push(`LOWER(p.client_email) = LOWER(?)`);
+      params.push(user.email.trim());
+    }
+
+    let query = `
+      SELECT t.* FROM transactions t
+      INNER JOIN projects p ON p.id = t.project_id
+      WHERE (${conditions.join(' OR ')})
+    `;
+    if (projectId) {
+      query += ' AND t.project_id = ?';
+      params.push(projectId);
+    }
+    query += ' ORDER BY t.created_at DESC';
+
+    const rows = await db.query<any>(query, params);
     return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
   },
 
@@ -750,13 +832,22 @@ export const sqlService = {
     const db = await getDbClient();
     const tableName = await this.ensureUserWorkspaceTable(userId);
     await this.backfillOwnerProjectsToVault(userId);
+    const user = await this.getUserById(userId);
+
+    const conditions: string[] = [
+      `EXISTS (SELECT 1 FROM "${tableName}" vlt WHERE vlt.project_id = p.id AND vlt.owner_user_id = ? AND p.designer_id = ?)`,
+    ];
+    const params: any[] = [userId, userId];
+
+    if (user?.email) {
+      conditions.push(`LOWER(p.client_email) = LOWER(?)`);
+      params.push(user.email.trim());
+    }
 
     let query = `
       SELECT p.* FROM projects p
-      INNER JOIN "${tableName}" vlt ON vlt.project_id = p.id
-      WHERE p.designer_id = ? AND vlt.owner_user_id = ?
+      WHERE (${conditions.join(' OR ')})
     `;
-    const params: any[] = [userId, userId];
 
     if (filters?.approval_stage && filters.approval_stage !== 'all') {
       query += ' AND p.approval_stage = ?';
@@ -1723,16 +1814,9 @@ export const sqlService = {
 
   async seedInitialDataIfEmpty(initialData: { users: User[]; projects: Project[] }): Promise<void> {
     const db = await getDbClient();
-    const userRow = await db.queryOne<{ c: any }>('SELECT COUNT(*) as c FROM users');
-    const userCount = Number(userRow?.c || 0);
     const projRow = await db.queryOne<{ c: any }>('SELECT COUNT(*) as c FROM projects');
     const projCount = Number(projRow?.c || 0);
-
-    if (userCount > 0) {
-      return;
-    }
-
-    console.log(`[SQL Database:${db.engine}] Initializing user accounts & per-user vault tables...`);
+    const seedDesignerExists = Boolean(await this.getUserById('usr_designer_1'));
 
     for (const u of initialData.users) {
       const existing = (await this.getUserById(u.id)) || (await this.getUserByEmail(u.email));
@@ -1752,7 +1836,8 @@ export const sqlService = {
       }
     }
 
-    if (projCount === 0) {
+    if (projCount === 0 && !seedDesignerExists) {
+      console.log(`[SQL Database:${db.engine}] Seeding initial workspace sample data...`);
       for (const p of initialData.projects) {
         await this.insertFullProject(p);
       }

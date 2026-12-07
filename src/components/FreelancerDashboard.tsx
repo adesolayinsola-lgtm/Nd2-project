@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useDeviceScreen } from '../hooks/useDeviceScreen';
 import { 
   LayoutGrid, 
@@ -20,11 +20,63 @@ import {
   Activity,
   ChevronDown,
   ChevronUp,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { Project, ApprovalStage, User } from '../server/types';
 import { Theme } from '../types/theme';
 import { OnlineUser } from '../utils/realtime';
 import { WhatsAppIcon, LedgerIcon, ClientLinkIcon } from './AppIcons';
+
+interface ProjectCanvasPreviewProps {
+  src?: string;
+  title: string;
+  isDark: boolean;
+  className?: string;
+}
+
+const ProjectCanvasPreview: React.FC<ProjectCanvasPreviewProps> = ({
+  src,
+  title,
+  isDark,
+  className = 'max-h-full max-w-full object-contain',
+}) => {
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
+  if (!src || hasError) {
+    return (
+      <div
+        className={`w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center ${
+          isDark ? 'text-stone-400' : 'text-stone-500'
+        }`}
+      >
+        <div
+          className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${
+            isDark ? 'bg-[#1a1510] border-stone-700/80 text-[#f97316]' : 'bg-white border-stone-200 text-[#f97316]'
+          }`}
+        >
+          <ImageIcon className="w-5 h-5" />
+        </div>
+        <span className="text-xs font-heading font-bold truncate max-w-[180px]">
+          {title}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={`${title} canvas preview`}
+      referrerPolicy="no-referrer"
+      onError={() => setHasError(true)}
+      className={className}
+    />
+  );
+};
 
 export type ArrangementStyle = 'grid' | 'collage' | 'compact' | 'table';
 
@@ -633,254 +685,175 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
             </div>
           </div>
         ) : viewMode === 'grid' ? (
-          /* Projects Grid */
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          /* Projects Grid — Compact cards with 70% Canvas Preview / 30% Details & Share Actions */
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredProjects.map((project) => {
               const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
-              const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
-              const resolvedPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
 
               return (
                 <div
                   key={project.id}
-                  className={`rounded-3xl border overflow-hidden transition-all flex flex-col justify-between group shadow-sm ${
+                  className={`h-[320px] sm:h-[336px] rounded-[30px] border overflow-hidden transition-all duration-150 grid grid-rows-[70%_30%] group shadow-sm ${
                     isDark
-                      ? 'bg-[#130f0a] border-stone-800/90 hover:border-amber-500/40 hover:shadow-stone-900/60'
-                      : 'bg-white border-stone-200 hover:border-amber-500/40 hover:shadow-md'
+                      ? 'bg-[#140f0a] border-stone-800/90 hover:border-[#f97316]/50 hover:shadow-stone-950/60'
+                      : 'bg-white border-stone-200 hover:border-[#f97316]/50 hover:shadow-md'
                   }`}
                 >
-                  <div className="p-5 sm:p-6 space-y-4">
-                    
-                    {/* Visual Asset Stage Box */}
-                    <div 
-                      onClick={() => onOpenProject(project.id)}
-                      className={`h-52 rounded-2xl overflow-hidden border cursor-pointer flex items-center justify-center p-3 relative group/thumb transition-colors ${
-                        isDark 
-                          ? 'bg-[#0b0907] border-stone-800/80 wan-dot-grid-dark' 
-                          : 'bg-stone-50 border-stone-200 wan-dot-grid-light'
-                      }`}
-                    >
-                      {activeAsset ? (
-                        <img
-                          src={activeAsset.preview_url}
-                          alt={project.title}
-                          className="max-h-full max-w-full object-contain group-hover/thumb:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="text-xs opacity-50 font-mono font-bold">NO_ASSET_LOADED</div>
-                      )}
+                  {/* Top 70%: Full-Bleed Project Image Preview */}
+                  <div
+                    onClick={() => onOpenProject(project.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenProject(project.id);
+                      }
+                    }}
+                    aria-label={`Open ${project.title} canvas`}
+                    className={`relative w-full h-full min-h-0 overflow-hidden cursor-pointer group/thumb border-b transition-colors ${
+                      isDark
+                        ? 'bg-stone-900 border-stone-800/80'
+                        : 'bg-stone-100 border-stone-200/80'
+                    }`}
+                  >
+                    <ProjectCanvasPreview
+                      src={activeAsset?.preview_url}
+                      title={project.title}
+                      isDark={isDark}
+                      className="absolute inset-0 block w-full h-full object-cover object-center group-hover/thumb:scale-[1.03] transition-transform duration-300 ease-out"
+                    />
+                  </div>
 
-                      {/* Technical Specs HUD Badge */}
-                      <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border shadow-sm backdrop-blur-md bg-black/75 text-stone-200 border-white/10">
-                          {activeAsset ? activeAsset.version_label : 'v1.0'} &bull; SVG MASTER
-                        </span>
-                      </div>
-
-                      {/* Bottom Resolution Specs */}
-                      <div className="absolute bottom-2.5 left-2.5 text-[9px] font-mono font-bold px-2 py-0.5 rounded bg-black/80 text-amber-300 border border-amber-500/30 flex items-center gap-1.5">
-                        <span>1920×1080 px</span>
-                        <span className="opacity-40">&bull;</span>
-                        <span>300 DPI</span>
-                      </div>
-                    </div>
-
-                    {/* Meta info & Escrow */}
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <span className="text-[10px] font-mono font-black uppercase tracking-wider text-[#f97316]">
-                          {project.category}
-                        </span>
-
-                        <span className="text-xs font-mono font-black text-amber-500 font-heading">
-                          ₦{project.escrow_amount.toLocaleString('en-NG')} in Escrow
-                        </span>
-                      </div>
-
-                      <h3 
+                  {/* Bottom 30%: Project Name, Client, Share Links & Open Canvas */}
+                  <div
+                    className={`w-full h-full min-h-0 px-4 sm:px-5 py-2 flex flex-col justify-center gap-1.5 overflow-hidden ${
+                      isDark ? 'bg-[#140f0a]' : 'bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <h3
                         onClick={() => onOpenProject(project.id)}
-                        className={`text-lg font-heading font-black cursor-pointer transition-colors ${
+                        className={`text-sm sm:text-[15px] font-heading font-black tracking-tight truncate cursor-pointer transition-colors ${
                           isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
                         }`}
+                        title={project.title}
                       >
                         {project.title}
                       </h3>
-
-                      <p className={`text-xs mt-1 font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'}`}>
-                        Reviewer: <strong>{project.client_name}</strong> &bull; {project.client_company}
+                      <p
+                        className={`text-xs truncate font-medium ${
+                          isDark ? 'text-[#c7b5a3]' : 'text-stone-600'
+                        }`}
+                        title={`${project.client_name}${project.client_company ? ` · ${project.client_company}` : ''}`}
+                      >
+                        {project.client_name}
+                        {project.client_company ? ` · ${project.client_company}` : ''}
                       </p>
                     </div>
 
-                    {/* Status & Open Pins */}
-                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                      {getStageBadge(project.approval_stage)}
+                    <div className="flex items-center justify-between gap-2">
+                      {/* Share Links & Ledger */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCopyGuestLink(project);
+                          }}
+                          className="w-8 h-8 rounded-xl text-white transition-all duration-140 ease-out active:scale-[0.985] bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer flex items-center justify-center shrink-0"
+                          title="Copy Share Link"
+                          aria-label="Copy Share Link"
+                        >
+                          <ClientLinkIcon className="w-3.5 h-3.5" />
+                        </button>
 
-                      <span className="text-xs font-mono font-bold text-rose-500 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-rose-500" />
-                        <span>{openPins.length} Open Pins ({resolvedPins.length} Fixed)</span>
-                      </span>
-                    </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const token = project.guest_token || 'pm_sec_lumina88x';
+                            const guestUrl = `${window.location.origin}?review=${project.id}&token=${token}`;
+                            const phone = (project.client_whatsapp || project.client_phone || '').replace(/[^0-9]/g, '');
+                            const message = encodeURIComponent(
+                              `Hello ${project.client_name}, your design proof for "${project.title}" is ready on CanvrLab Studio.\n\nReview & attach pushpin notes: ${guestUrl}\n\nMilestone Escrow: ₦${project.escrow_amount.toLocaleString('en-NG')}`
+                            );
+                            const waUrl = phone
+                              ? `https://wa.me/${phone}?text=${message}`
+                              : `https://api.whatsapp.com/send?text=${message}`;
+                            window.open(waUrl, '_blank', 'noopener,noreferrer');
+                          }}
+                          className="w-8 h-8 rounded-xl text-white bg-emerald-600 hover:bg-emerald-500 transition-all duration-140 ease-out active:scale-[0.985] shadow-xs cursor-pointer flex items-center justify-center shrink-0"
+                          title="Share on WhatsApp"
+                          aria-label="Share on WhatsApp"
+                        >
+                          <WhatsAppIcon className="w-3.5 h-3.5" />
+                        </button>
 
-                    {/* Team Members & Active Workspace Row */}
-                    <div className="flex items-center justify-between pt-2 border-t border-black/5 dark:border-white/5 text-xs">
-                      <div className="flex items-center gap-2">
-                        <div className="flex -space-x-1.5 items-center">
-                          {(() => {
-                            const rawMembers = (project as any).teamMembers || (project as any).team_members;
-                            const membersList = Array.isArray(rawMembers) && rawMembers.length > 0
-                              ? rawMembers
-                              : [
-                                  { id: '1', name: (project as any).freelancer_name || (project as any).freelancerName || 'Ola Faustina', role: 'designer' }
-                                ];
-                            return membersList.slice(0, 5).map((m: any, idx: number) => (
-                              <div 
-                                key={m.id || m.email || idx} 
-                                className="w-6 h-6 rounded-full bg-[#f97316] text-white flex items-center justify-center font-heading font-black text-[10px] ring-2 ring-white dark:ring-[#140f0a] shadow-xs"
-                                title={`${m.name} (${m.role ? m.role.replace('_', ' ') : 'Team Member'})`}
-                              >
-                                {m.name ? m.name.charAt(0).toUpperCase() : 'T'}
-                              </div>
-                            ));
-                          })()}
-                        </div>
-                        <span className={`text-[11px] font-mono font-bold ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
-                          {(() => {
-                            const rawMembers = (project as any).teamMembers || (project as any).team_members;
-                            const count = Array.isArray(rawMembers) && rawMembers.length > 0 ? rawMembers.length : 1;
-                            return `${count} ${count === 1 ? 'Team Member' : 'Team Members'}`;
-                          })()}
-                        </span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onViewEscrowLedger(project);
+                          }}
+                          className={`w-8 h-8 rounded-xl border transition-all duration-140 ease-out active:scale-[0.985] cursor-pointer flex items-center justify-center shrink-0 ${
+                            isDark
+                              ? 'border-stone-700 bg-stone-900 text-stone-200 hover:border-[#f97316]/60 hover:text-[#f97316]'
+                              : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-[#f97316]/60 hover:text-[#f97316]'
+                          }`}
+                          title="Escrow Ledger (₦ NGN)"
+                          aria-label="Escrow Ledger"
+                        >
+                          <LedgerIcon className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <span className="text-[10px] font-mono text-emerald-500 font-bold flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        <span>Active Studio Sync</span>
-                      </span>
-                    </div>
 
-                  </div>
-
-                  {/* Card Footer Actions */}
-                  <div className={`p-4 border-t flex items-center justify-between text-xs transition-colors ${
-                    isDark ? 'bg-[#0f0c08] border-stone-800' : 'bg-[#faf9f6] border-stone-200'
-                  }`}>
-                    <div className="flex items-center gap-2">
-                      
-                      {/* Escrow Ledger Button */}
                       <button
-                        onClick={() => onViewEscrowLedger(project)}
-                        className="p-2 rounded-xl text-white transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer flex items-center justify-center"
-                        title="Escrow Ledger (₦ NGN)"
-                        aria-label="Escrow Ledger"
+                        onClick={() => onOpenProject(project.id)}
+                        className="h-8 px-3.5 rounded-xl text-white font-heading font-bold text-xs bg-[#f97316] hover:bg-[#ea580c] flex items-center justify-center gap-1 shadow-xs transition-all duration-140 ease-out active:scale-[0.985] cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <LedgerIcon className="w-4 h-4" />
-                      </button>
-
-                      {/* Client Portal Button */}
-                      <button
-                        onClick={() => onCopyGuestLink(project)}
-                        className="p-2 rounded-xl text-white transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer flex items-center justify-center"
-                        title="Copy Client Guest Review Link"
-                        aria-label="Copy Client Guest Link"
-                      >
-                        <ClientLinkIcon className="w-4 h-4" />
-                      </button>
-
-                      {/* WhatsApp Share */}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const token = project.guest_token || 'pm_sec_lumina88x';
-                          const guestUrl = `${window.location.origin}?review=${project.id}&token=${token}`;
-                          const phone = (project.client_whatsapp || project.client_phone || '').replace(/[^0-9]/g, '');
-                          const message = encodeURIComponent(`Hello ${project.client_name}, your design proof for "${project.title}" is ready on CanvrLab Studio.\n\nReview & attach pushpin notes: ${guestUrl}\n\nMilestone Escrow: ₦${project.escrow_amount.toLocaleString('en-NG')}`);
-                          const waUrl = phone ? `https://wa.me/${phone}?text=${message}` : `https://api.whatsapp.com/send?text=${message}`;
-                          window.open(waUrl, '_blank', 'noopener,noreferrer');
-                        }}
-                        className="p-2 rounded-xl text-white bg-emerald-600 hover:bg-emerald-500 transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] shadow-xs cursor-pointer flex items-center justify-center"
-                        title="Share on WhatsApp"
-                        aria-label="Share on WhatsApp"
-                      >
-                        <WhatsAppIcon className="w-4 h-4" />
+                        <span>Open Canvas &rarr;</span>
                       </button>
                     </div>
-
-                    <button
-                      onClick={() => onOpenProject(project.id)}
-                      className="px-4 py-1.5 rounded-xl text-white font-heading font-bold text-xs bg-[#f97316] hover:bg-[#ea580c] flex items-center gap-1 shadow-xs transition-all duration-140 ease-out active:scale-[0.985] active:translate-y-[0.5px] cursor-pointer"
-                    >
-                      <span>Open Canvas &rarr;</span>
-                    </button>
                   </div>
-
                 </div>
               );
             })}
           </div>
         ) : viewMode === 'collage' ? (
           /* Artistic Collage / Masonry Arrangement Style */
-          <div className="columns-1 md:columns-2 lg:columns-3 gap-6 space-y-6">
+          <div className="columns-1 md:columns-2 lg:columns-3 gap-5 space-y-5">
             {filteredProjects.map((project, idx) => {
               const activeAsset = (project.assets || []).find((a) => a.is_active) || (project.assets || [])[0];
-              const openPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => !p.is_resolved) : [];
-              const resolvedPins = activeAsset && Array.isArray(activeAsset.annotations) ? activeAsset.annotations.filter((p) => p.is_resolved) : [];
-              // Varied heights for visual collage rhythm
-              const heightClass = idx % 3 === 0 ? 'h-72 sm:h-80' : idx % 3 === 1 ? 'h-60 sm:h-64' : 'h-64 sm:h-72';
+              const heightClass = idx % 3 === 0 ? 'h-56 sm:h-64' : idx % 3 === 1 ? 'h-48 sm:h-52' : 'h-52 sm:h-60';
 
               return (
                 <div
                   key={project.id}
-                  className={`break-inside-avoid rounded-3xl border overflow-hidden transition-all duration-300 group shadow-sm flex flex-col justify-between ${
-                    isDark 
-                      ? 'bg-[#130f0a] border-stone-800 hover:border-amber-500/50 hover:shadow-stone-900/80' 
-                      : 'bg-white border-stone-200 hover:border-amber-500/50 hover:shadow-md'
+                  className={`break-inside-avoid rounded-[30px] border overflow-hidden transition-all duration-200 group shadow-sm flex flex-col justify-between ${
+                    isDark
+                      ? 'bg-[#130f0a] border-stone-800 hover:border-[#f97316]/50 hover:shadow-stone-950/80'
+                      : 'bg-white border-stone-200 hover:border-[#f97316]/50 hover:shadow-md'
                   }`}
                 >
-                  {/* Collage Spotlight Media Box */}
-                  <div 
+                  {/* Collage Spotlight Media Box — Image Preview Only */}
+                  <div
                     onClick={() => onOpenProject(project.id)}
-                    className={`relative ${heightClass} w-full overflow-hidden cursor-pointer flex items-center justify-center p-4 transition-colors ${
-                      isDark ? 'bg-[#0a0806] wan-dot-grid-dark' : 'bg-stone-100 wan-dot-grid-light'
+                    className={`relative ${heightClass} w-full overflow-hidden cursor-pointer border-b transition-colors ${
+                      isDark
+                        ? 'bg-stone-900 border-stone-800/80'
+                        : 'bg-stone-100 border-stone-200/80'
                     }`}
                   >
-                    {activeAsset?.preview_url ? (
-                      <img
-                        src={activeAsset.preview_url}
-                        alt={project.title}
-                        className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform duration-500 ease-out"
-                      />
-                    ) : (
-                      <div className="font-mono text-xs font-bold opacity-40">NO ASSET</div>
-                    )}
-
-                    {/* Top Floating Badges */}
-                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
-                      <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-xl bg-black/75 backdrop-blur-md text-amber-300 border border-white/10 shadow-xs">
-                        {project.category} &bull; {activeAsset?.version_label || 'v1.0'}
-                      </span>
-
-                      {/* Plain text stage indicator */}
-                      <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-lg bg-black/70 backdrop-blur-md">
-                        {getStageBadge(project.approval_stage)}
-                      </span>
-                    </div>
-
-                    {/* Bottom Floating Escrow Capsule */}
-                    <div className="absolute bottom-3 left-3 px-3 py-1 rounded-xl bg-black/80 backdrop-blur-md text-white font-mono text-xs font-bold border border-amber-500/30 flex items-center gap-1.5">
-                      <span className="text-amber-400 font-heading">₦{project.escrow_amount.toLocaleString('en-NG')}</span>
-                      <span className="text-[10px] opacity-70">Escrow</span>
-                    </div>
-
-                    {/* Open Pins Badge */}
-                    <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-xl bg-black/80 backdrop-blur-md font-mono text-[10px] font-bold text-rose-400 border border-rose-500/30 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                      <span>{openPins.length} Pins</span>
-                    </div>
+                    <ProjectCanvasPreview
+                      src={activeAsset?.preview_url}
+                      title={project.title}
+                      isDark={isDark}
+                      className="absolute inset-0 block w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300 ease-out"
+                    />
                   </div>
 
                   {/* Collage Details & Action Toolbar */}
                   <div className="p-4 sm:p-5 space-y-3">
                     <div>
-                      <h3 
+                      <h3
                         onClick={() => onOpenProject(project.id)}
                         className={`text-base font-heading font-black cursor-pointer truncate transition-colors ${
                           isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
@@ -888,27 +861,19 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                       >
                         {project.title}
                       </h3>
-                      <p className={`text-xs mt-0.5 truncate font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'}`}>
-                        Reviewer: <strong>{project.client_name}</strong> &bull; {project.client_company}
+                      <p className={`text-xs mt-0.5 truncate font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-stone-600'}`}>
+                        {project.client_name} &middot; {project.client_company}
                       </p>
                     </div>
 
                     {/* Action Toolbar */}
-                    <div className="flex items-center justify-between pt-3 border-t border-black/5 dark:border-white/5">
+                    <div className="flex items-center justify-between pt-2.5 border-t border-black/5 dark:border-white/5">
                       <div className="flex items-center gap-1.5">
                         <button
-                          onClick={() => onViewEscrowLedger(project)}
-                          className="p-1.5 rounded-xl text-white transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer"
-                          title="Escrow Ledger"
-                          aria-label="Escrow Ledger"
-                        >
-                          <LedgerIcon className="w-3.5 h-3.5" />
-                        </button>
-                        <button
                           onClick={() => onCopyGuestLink(project)}
-                          className="p-1.5 rounded-xl text-white transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer"
-                          title="Copy Client Guest Link"
-                          aria-label="Copy Client Guest Link"
+                          className="w-8 h-8 rounded-xl text-white transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer flex items-center justify-center"
+                          title="Copy Share Link"
+                          aria-label="Copy Share Link"
                         >
                           <ClientLinkIcon className="w-3.5 h-3.5" />
                         </button>
@@ -922,19 +887,31 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                             const waUrl = phone ? `https://wa.me/${phone}?text=${message}` : `https://api.whatsapp.com/send?text=${message}`;
                             window.open(waUrl, '_blank', 'noopener,noreferrer');
                           }}
-                          className="p-1.5 rounded-xl text-white bg-emerald-600 hover:bg-emerald-500 transition-all active:scale-95 shadow-xs cursor-pointer"
+                          className="w-8 h-8 rounded-xl text-white bg-emerald-600 hover:bg-emerald-500 transition-all active:scale-95 shadow-xs cursor-pointer flex items-center justify-center"
                           title="Share on WhatsApp"
                           aria-label="Share on WhatsApp"
                         >
                           <WhatsAppIcon className="w-3.5 h-3.5" />
                         </button>
+                        <button
+                          onClick={() => onViewEscrowLedger(project)}
+                          className={`w-8 h-8 rounded-xl border transition-all active:scale-95 cursor-pointer flex items-center justify-center ${
+                            isDark
+                              ? 'border-stone-700 bg-stone-900 text-stone-200 hover:border-[#f97316]/60 hover:text-[#f97316]'
+                              : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-[#f97316]/60 hover:text-[#f97316]'
+                          }`}
+                          title="Escrow Ledger"
+                          aria-label="Escrow Ledger"
+                        >
+                          <LedgerIcon className="w-3.5 h-3.5" />
+                        </button>
                       </div>
 
                       <button
                         onClick={() => onOpenProject(project.id)}
-                        className="px-3 py-1.5 rounded-xl text-white font-heading font-bold text-xs bg-[#f97316] hover:bg-[#ea580c] flex items-center gap-1 shadow-xs transition-all active:scale-95"
+                        className="h-8 px-3.5 rounded-xl text-white font-heading font-bold text-xs bg-[#f97316] hover:bg-[#ea580c] flex items-center gap-1 shadow-xs transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <span>Open &rarr;</span>
+                        <span>Open Canvas &rarr;</span>
                       </button>
                     </div>
                   </div>
@@ -952,40 +929,37 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
               return (
                 <div
                   key={project.id}
-                  className={`p-3 sm:p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group shadow-xs ${
-                    isDark 
-                      ? 'bg-[#140f0a] border-stone-800 hover:border-amber-500/40' 
-                      : 'bg-white border-stone-200 hover:border-amber-500/40'
+                  className={`p-3 sm:p-4 rounded-[24px] border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group shadow-xs ${
+                    isDark
+                      ? 'bg-[#140f0a] border-stone-800 hover:border-[#f97316]/40'
+                      : 'bg-white border-stone-200 hover:border-[#f97316]/40'
                   }`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     {/* Thumbnail */}
-                    <div 
+                    <div
                       onClick={() => onOpenProject(project.id)}
-                      className={`w-14 h-14 sm:w-16 sm:h-16 rounded-xl border overflow-hidden shrink-0 cursor-pointer flex items-center justify-center p-1 ${
+                      className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border overflow-hidden shrink-0 cursor-pointer flex items-center justify-center p-1 ${
                         isDark ? 'bg-[#0b0907] border-stone-800' : 'bg-stone-100 border-stone-200'
                       }`}
                     >
-                      {activeAsset?.preview_url ? (
-                        <img 
-                          src={activeAsset.preview_url} 
-                          alt={project.title} 
-                          className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform"
-                        />
-                      ) : (
-                        <span className="font-mono text-[9px] opacity-40">NO ASSET</span>
-                      )}
+                      <ProjectCanvasPreview
+                        src={activeAsset?.preview_url}
+                        title={project.title}
+                        isDark={isDark}
+                        className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform"
+                      />
                     </div>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <span className="text-[10px] font-mono font-bold text-[#f97316] uppercase">
+                      <div className="flex items-center gap-2 mb-0.5 text-xs">
+                        <span className="text-[11px] font-mono font-bold text-[#f97316]">
                           {project.category}
                         </span>
-                        <span className="opacity-40 text-[10px]">&bull;</span>
+                        <span className="opacity-40">&middot;</span>
                         {getStageBadge(project.approval_stage)}
                       </div>
-                      <h3 
+                      <h3
                         onClick={() => onOpenProject(project.id)}
                         className={`text-sm sm:text-base font-heading font-black truncate cursor-pointer transition-colors ${
                           isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
@@ -993,31 +967,23 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                       >
                         {project.title}
                       </h3>
-                      <p className={`text-[11px] truncate font-medium ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>
-                        {project.client_name} ({project.client_company}) &bull; {openPins.length} open pins
+                      <p className={`text-xs truncate font-medium ${isDark ? 'text-stone-400' : 'text-stone-600'}`}>
+                        {project.client_name} &middot; {project.client_company} &middot; {openPins.length} open pins
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-black/5 dark:border-white/5">
-                    <span className="font-mono font-bold text-xs text-amber-500 font-heading">
+                    <span className="font-mono font-bold text-xs text-amber-500 tabular-nums">
                       ₦{project.escrow_amount.toLocaleString('en-NG')}
                     </span>
 
                     <div className="flex items-center gap-1.5">
                       <button
-                        onClick={() => onViewEscrowLedger(project)}
-                        className="p-1.5 rounded-xl text-white transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer"
-                        title="Escrow Ledger"
-                        aria-label="Escrow Ledger"
-                      >
-                        <LedgerIcon className="w-3.5 h-3.5" />
-                      </button>
-                      <button
                         onClick={() => onCopyGuestLink(project)}
-                        className="p-1.5 rounded-xl text-white transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer"
-                        title="Copy Client Guest Link"
-                        aria-label="Copy Client Guest Link"
+                        className="w-8 h-8 rounded-xl text-white transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] shadow-xs cursor-pointer flex items-center justify-center"
+                        title="Copy Share Link"
+                        aria-label="Copy Share Link"
                       >
                         <ClientLinkIcon className="w-3.5 h-3.5" />
                       </button>
@@ -1031,17 +997,29 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                           const waUrl = phone ? `https://wa.me/${phone}?text=${message}` : `https://api.whatsapp.com/send?text=${message}`;
                           window.open(waUrl, '_blank', 'noopener,noreferrer');
                         }}
-                        className="p-1.5 rounded-xl text-white bg-emerald-600 hover:bg-emerald-500 transition-all active:scale-95 shadow-xs cursor-pointer"
+                        className="w-8 h-8 rounded-xl text-white bg-emerald-600 hover:bg-emerald-500 transition-all active:scale-95 shadow-xs cursor-pointer flex items-center justify-center"
                         title="Share on WhatsApp"
                         aria-label="Share on WhatsApp"
                       >
                         <WhatsAppIcon className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => onOpenProject(project.id)}
-                        className="px-3 py-1.5 rounded-xl text-white font-heading font-bold text-xs bg-[#f97316] hover:bg-[#ea580c] transition-all shadow-xs"
+                        onClick={() => onViewEscrowLedger(project)}
+                        className={`w-8 h-8 rounded-xl border transition-all active:scale-95 cursor-pointer flex items-center justify-center ${
+                          isDark
+                            ? 'border-stone-700 bg-stone-900 text-stone-200 hover:border-[#f97316]/60 hover:text-[#f97316]'
+                            : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-[#f97316]/60 hover:text-[#f97316]'
+                        }`}
+                        title="Escrow Ledger"
+                        aria-label="Escrow Ledger"
                       >
-                        Open &rarr;
+                        <LedgerIcon className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => onOpenProject(project.id)}
+                        className="h-8 px-3.5 rounded-xl text-white font-heading font-bold text-xs bg-[#f97316] hover:bg-[#ea580c] transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Open Canvas &rarr;
                       </button>
                     </div>
                   </div>
