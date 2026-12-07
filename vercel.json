@@ -2,10 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "framework": "vite",
-  "buildCommand": "vite build",
+  "buildCommand": "vite build && (npx --no-install esbuild src/server/vercelHandler.ts --platform=node --format=esm --bundle --packages=external --outfile=api/index.mjs || true)",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.mjs": {
       "maxDuration": 30,
       "includeFiles": "data/**"
     }

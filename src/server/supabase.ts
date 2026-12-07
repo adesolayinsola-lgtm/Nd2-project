@@ -26,24 +26,27 @@ export const supabaseSecret = (
 
 const clientAuthKey = supabaseKey || supabaseSecret;
 
-// Safely initialize client only when credentials are provided
-export const supabase = (supabaseUrl && clientAuthKey)
-  ? createClient(supabaseUrl, clientAuthKey, {
+function safeCreateSupabaseClient(url: string, key: string) {
+  if (!url || !key || !/^https?:\/\//i.test(url)) {
+    return null;
+  }
+  try {
+    return createClient(url, key, {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
       },
-    })
-  : (null as any);
+    });
+  } catch (err: any) {
+    console.warn('[Supabase Init Notice]:', err?.message || err);
+    return null;
+  }
+}
 
-export const supabaseAdmin = (supabaseUrl && supabaseSecret)
-  ? createClient(supabaseUrl, supabaseSecret, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    })
-  : null;
+// Safely initialize client only when valid credentials are provided
+export const supabase = (safeCreateSupabaseClient(supabaseUrl, clientAuthKey) as any);
+
+export const supabaseAdmin = safeCreateSupabaseClient(supabaseUrl, supabaseSecret);
 
 export async function checkServerSupabaseHealth(): Promise<{
   configured: boolean;

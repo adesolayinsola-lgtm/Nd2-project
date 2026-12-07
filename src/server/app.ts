@@ -257,27 +257,57 @@ function safeTokenEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-app.use((req, _res, next) => {
-  // Only bypass express.json() when the host runtime (e.g., Vercel) actually pre-parsed req.body.
-  if (!(req as any)._body && req.body !== undefined) {
-    if (Buffer.isBuffer(req.body)) {
-      const raw = req.body.toString('utf8');
-      try {
-        req.body = raw ? JSON.parse(raw) : {};
-      } catch {
-        req.body = {};
-      }
-    } else if (typeof req.body === 'string') {
-      const trimmed = req.body.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        try {
-          req.body = JSON.parse(trimmed);
-        } catch {
-          // Leave string as-is if not JSON
-        }
-      }
+function safeAssignReqBody(req: any, value: any): void {
+  try {
+    const desc = Object.getOwnPropertyDescriptor(req, 'body');
+    if (!desc || desc.writable) {
+      req.body = value;
+      return;
     }
-    (req as any)._body = true;
+    if (desc.configurable) {
+      Object.defineProperty(req, 'body', {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+    }
+  } catch {
+    // Non-writable, non-configurable getter on host request object; leave as-is
+  }
+}
+
+app.use((req, _res, next) => {
+  // Only bypass express.json() when the host runtime (e.g., Vercel) actually pre-parsed req.body
+  // or attached a non-writable getter that causes body-parser to throw on `req.body = req.body || {}`.
+  try {
+    const desc = Object.getOwnPropertyDescriptor(req, 'body');
+    const isGetterOnly = Boolean(desc && typeof desc.get === 'function' && !desc.writable);
+    const existingBody = (req as any).body;
+    if (!(req as any)._body && (existingBody !== undefined || isGetterOnly)) {
+      if (Buffer.isBuffer(existingBody)) {
+        const raw = existingBody.toString('utf8');
+        try {
+          safeAssignReqBody(req, raw ? JSON.parse(raw) : {});
+        } catch {
+          safeAssignReqBody(req, {});
+        }
+      } else if (typeof existingBody === 'string') {
+        const trimmed = existingBody.trim();
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          try {
+            safeAssignReqBody(req, JSON.parse(trimmed));
+          } catch {
+            // Leave string as-is if not JSON
+          }
+        }
+      } else if (existingBody === undefined && isGetterOnly) {
+        safeAssignReqBody(req, {});
+      }
+      (req as any)._body = true;
+    }
+  } catch {
+    // Never fail request if host req.body getter throws
   }
   next();
 });
