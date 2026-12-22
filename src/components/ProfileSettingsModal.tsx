@@ -25,9 +25,10 @@ import {
 } from 'lucide-react';
 import { User, Role, Project } from '../server/types';
 import { Theme } from '../types/theme';
-import { supabase } from '../lib/supabase';
-import { api } from '../api/client';
-import { clearSessionToken, saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
+import { useFirebaseAuth } from '../contexts/FirebaseProvider';
+import { formatFriendlyFirebaseError } from '../lib/firebase';
+import { firestoreService } from '../services/firestoreService';
+import { clearSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
 import { prepareImageDataUrl } from '../utils/imageUpload';
 import { INITIAL_DATA } from '../shared/seedData';
 
@@ -46,6 +47,7 @@ interface ProfileSettingsModalProps {
   onAuthSuccess?: (user: User) => void;
   onLogoutSuccess?: () => void;
   onNavigate?: (view: any) => void;
+  onOpenUpgrade?: () => void;
   isLoggedOut?: boolean;
 }
 
@@ -62,8 +64,18 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onAuthSuccess,
   onLogoutSuccess,
   onNavigate,
+  onOpenUpgrade,
   isLoggedOut = false,
 }) => {
+  const {
+    firebaseUser,
+    signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    sendPasswordReset,
+    signOutFirebase,
+    refreshProfile,
+  } = useFirebaseAuth();
   const [isMounted, setIsMounted] = useState(isOpen);
   const [isSlidIn, setIsSlidIn] = useState(false);
 
@@ -109,6 +121,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const [authSelectedRole, setAuthSelectedRole] = useState<'Creator' | 'Client'>('Creator');
   const [showPassword, setShowPassword] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccessNotice, setAuthSuccessNotice] = useState<string | null>(null);
 
@@ -134,59 +147,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
-  // Helper to map friendly human-readable error messages and surface any server/database errors
+  // Helper to map friendly human-readable Firebase error messages
   const formatAuthError = (err: any): string => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return 'User is offline: You are disconnected from the internet. Please reconnect to sign in.';
     }
-    if (!err) return 'An unexpected error occurred. Please try again.';
-    const msg = typeof err === 'string' ? err : err.message || '';
-    const lower = msg.toLowerCase();
-
-    // Explicitly allow and surface any server error or Supabase database error
-    if (
-      err?.status >= 500 ||
-      err?.code === '500' ||
-      err?.code === 'SUPABASE_SERVER_ERROR' ||
-      err?.code?.startsWith?.('PGRST') ||
-      err?.code?.startsWith?.('28') ||
-      err?.code?.startsWith?.('42') ||
-      err?.code?.startsWith?.('08') ||
-      lower.includes('server error') ||
-      lower.includes('database error') ||
-      lower.includes('internal server') ||
-      lower.includes('supabase database') ||
-      lower.includes('schema cache') ||
-      lower.includes('postgrest') ||
-      lower.includes('postgres') ||
-      lower.includes('500') ||
-      lower.includes('502') ||
-      lower.includes('503') ||
-      lower.includes('504')
-    ) {
-      const codeTag = err?.code ? ` [Code: ${err.code}]` : '';
-      return `${msg}${codeTag}`;
-    }
-
-    if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('offline')) {
-      return 'User is offline or connection unreachable. Please check your internet connection.';
-    }
-    if (lower.includes('invalid login credentials') || lower.includes('invalid_grant')) {
-      return 'Invalid email or password. Please verify your credentials.';
-    }
-    if (lower.includes('user already registered') || lower.includes('already exists')) {
-      return 'An account with this email is already registered. Please sign in instead.';
-    }
-    if (lower.includes('password should be at least') || lower.includes('weak_password')) {
-      return 'Password must be at least 6 characters long.';
-    }
-    if (lower.includes('rate limit') || lower.includes('too many requests')) {
-      return 'Too many attempts. Please wait a moment before trying again.';
-    }
-    if (lower.includes('valid email')) {
-      return 'Please enter a valid email address.';
-    }
-    return msg || 'Authentication request failed. Please check your network connection.';
+    return formatFriendlyFirebaseError(err, 'Authentication request failed. Please try again.');
   };
 
   // Sync with initialUser prop changes & logged out state
@@ -240,188 +206,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     };
   }, []);
 
-  // Load active session from Supabase only when no backend-authenticated initialUser is active
-  useEffect(() => {
-    let isSubscribed = true;
-
-    async function checkSupabaseSession() {
-      const checkLoggedOut = isLoggedOut || localStorage.getItem('canvrlab_logged_out') === 'true';
-      if (checkLoggedOut) {
-        if (isSubscribed) {
-          setActiveUser(null);
-          setIsAuthenticated(false);
-          setViewState('auth');
-          setAuthTab('sign-in');
-        }
-        return;
-      }
-
-      if (initialUser) {
-        return;
-      }
-
-      if (!supabase) {
-        if (isSubscribed) {
-          setIsAuthenticated(false);
-          setViewState('auth');
-        }
-        return;
-      }
-
-      try {
-        const { data: { user: sbUser }, error } = await supabase.auth.getUser();
-        if (error || !sbUser) {
-          if (isSubscribed) {
-            setIsAuthenticated(false);
-            setViewState('auth');
-          }
-          return;
-        }
-
-        // Fetch profile data directly from profiles table
-        let resolvedName =
-          sbUser.user_metadata?.full_name ||
-          sbUser.user_metadata?.name ||
-          sbUser.email?.split('@')[0] ||
-          'User';
-        let resolvedRole: Role = sbUser.user_metadata?.role || initialRole || 'designer';
-        let resolvedAvatar = sbUser.user_metadata?.avatar_url || '';
-        let resolvedBio = sbUser.user_metadata?.bio || '';
-        let resolvedHeadline = sbUser.user_metadata?.headline || '';
-        let resolvedStatement = sbUser.user_metadata?.portfolio_statement || '';
-        let resolvedLayout = sbUser.user_metadata?.portfolio_layout || 'grid';
-        let resolvedProjectIds = sbUser.user_metadata?.portfolio_project_ids || [];
-
-        try {
-          const { data: profileData } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', sbUser.id)
-            .single();
-
-          if (profileData) {
-            if (profileData.full_name) resolvedName = profileData.full_name;
-            if (profileData.role) resolvedRole = profileData.role as Role;
-            if (profileData.avatar_url) resolvedAvatar = profileData.avatar_url;
-            if (profileData.bio) resolvedBio = profileData.bio;
-            if (profileData.headline) resolvedHeadline = profileData.headline;
-            if (profileData.portfolio_statement) resolvedStatement = profileData.portfolio_statement;
-            if (profileData.portfolio_layout) resolvedLayout = profileData.portfolio_layout;
-            if (profileData.portfolio_project_ids) resolvedProjectIds = profileData.portfolio_project_ids;
-          }
-        } catch {
-          // Schema fallback
-        }
-
-        if (isSubscribed) {
-          const matchedUser: User = {
-            id: sbUser.id,
-            name: resolvedName,
-            email: sbUser.email || '',
-            role: resolvedRole,
-            company:
-              sbUser.user_metadata?.company ||
-              (resolvedRole === 'designer' ? 'CanvrLab Studio' : 'Client Workspace'),
-            avatar_url: resolvedAvatar,
-            bio: resolvedBio,
-            headline: resolvedHeadline,
-            portfolio_statement: resolvedStatement,
-            portfolio_layout: resolvedLayout,
-            portfolio_project_ids: resolvedProjectIds.length > 0 ? resolvedProjectIds : (projects.map(p => p.id)),
-          };
-          setActiveUser(matchedUser);
-          setIsAuthenticated(true);
-          setFullNameInput(resolvedName);
-          setEmailValue(sbUser.email || '');
-          setAvatarUrlInput(resolvedAvatar);
-          setBioInput(resolvedBio);
-          setHeadlineInput(resolvedHeadline);
-          setPortfolioStatement(resolvedStatement);
-          setPortfolioLayout(resolvedLayout);
-          if (resolvedProjectIds.length > 0) {
-            setSelectedProjectIds(resolvedProjectIds);
-          }
-          setCurrentRoleBadge(resolvedRole);
-          setViewState('profile');
-        }
-      } catch (err) {
-        console.warn('Supabase auth state inspection:', err);
-      }
-    }
-
-    checkSupabaseSession();
-
-    // Listen to real-time auth state updates (including OAuth redirect callbacks)
-    const authListener = supabase
-      ? supabase.auth.onAuthStateChange(async (event, session) => {
-          if (!isSubscribed || !supabase) return;
-
-      if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && session?.user) {
-        const sbUser = session.user;
-        let resolvedName =
-          sbUser.user_metadata?.full_name ||
-          sbUser.user_metadata?.name ||
-          sbUser.email?.split('@')[0] ||
-          'User';
-        let resolvedRole: Role = sbUser.user_metadata?.role || 'designer';
-        let resolvedAvatar = sbUser.user_metadata?.avatar_url || '';
-
-        try {
-          const { data: profileData } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', sbUser.id)
-            .single();
-
-          if (profileData) {
-            if (profileData.full_name) resolvedName = profileData.full_name;
-            if (profileData.role) resolvedRole = profileData.role as Role;
-            if (profileData.avatar_url) resolvedAvatar = profileData.avatar_url;
-          } else {
-            // Upsert OAuth profile if absent
-            await supabase.from('profiles').upsert({
-              id: sbUser.id,
-              full_name: resolvedName,
-              role: resolvedRole,
-              avatar_url: resolvedAvatar,
-            });
-          }
-        } catch {
-          // Ignore
-        }
-
-        const newUser: User = {
-          id: sbUser.id,
-          name: resolvedName,
-          email: sbUser.email || '',
-          role: resolvedRole,
-          company: sbUser.user_metadata?.company,
-          avatar_url: resolvedAvatar,
-        };
-
-        setActiveUser(newUser);
-        setIsAuthenticated(true);
-        setFullNameInput(resolvedName);
-        setEmailValue(sbUser.email || '');
-        setAvatarUrlInput(resolvedAvatar);
-        setCurrentRoleBadge(resolvedRole);
-        setViewState('profile');
-
-        if (onAuthSuccess) onAuthSuccess(newUser);
-        if (onSelectRole) onSelectRole(resolvedRole);
-      } else if (event === 'SIGNED_OUT' && !initialUser) {
-        setActiveUser(null);
-        setIsAuthenticated(false);
-        setViewState('auth');
-      }
-    }).data
-      : null;
-
-    return () => {
-      isSubscribed = false;
-      authListener?.subscription.unsubscribe();
-    };
-  }, [initialUser, initialRole, isLoggedOut, onAuthSuccess, onSelectRole, projects]);
+  // Auth session state is synchronized via FirebaseProvider + initialUser prop above.
 
   // Handle drawer animations
   useEffect(() => {
@@ -483,7 +268,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     });
   };
 
-  // View A: Save Changes action (updates Supabase profiles & auth metadata)
+  // View A: Save Changes action (updates Cloud Firestore user profile)
   const handleSaveChanges = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileSuccessMsg(null);
@@ -503,71 +288,29 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setIsSavingProfile(true);
 
     try {
-      let targetId = activeUser?.id;
+      let persistedUser: User | null = null;
 
-      if (supabase) {
-        try {
-          const { data: { user: currentUserSession } } = await supabase.auth.getUser();
-          if (currentUserSession) {
-            targetId = currentUserSession.id;
-          }
-        } catch {
-          // Session fallback
-        }
-      }
-
-      const updatePayload: any = {
-        full_name: updatedName,
-        avatar_url: avatarUrlInput,
-        bio: bioInput,
-        headline: headlineInput,
-        portfolio_statement: portfolioStatement,
-        portfolio_layout: portfolioLayout,
-        portfolio_project_ids: selectedProjectIds,
-      };
-
-      if (targetId && supabase) {
-        // 1. Perform a real update against Supabase profiles table
-        try {
-          await supabase
-            .from('profiles')
-            .update(updatePayload)
-            .eq('id', targetId);
-        } catch (dbErr) {
-          console.warn('Supabase profiles update notice:', dbErr);
-        }
-
-        // 2. Sync user metadata
-        try {
-          await supabase.auth.updateUser({
-            data: updatePayload,
-          });
-        } catch {
-          // Non-blocking
-        }
-      }
-
-      let persistedUser: any = null;
-      if (activeUser?.id) {
-        persistedUser = await api.updateUser(activeUser.id, {
+      if (firebaseUser) {
+        persistedUser = await firestoreService.updateUserProfile(firebaseUser.uid, {
           name: updatedName,
-          avatar_url: avatarUrlInput,
+          avatar_url: avatarUrlInput.startsWith('data:') ? '' : avatarUrlInput,
           bio: bioInput,
           headline: headlineInput,
           portfolio_statement: portfolioStatement,
           portfolio_layout: portfolioLayout,
           portfolio_project_ids: selectedProjectIds,
         });
+        await refreshProfile();
       }
 
       const updatedUser: User = {
         ...(activeUser || ({} as User)),
         ...(persistedUser || {}),
-        id: persistedUser?.id || targetId || activeUser?.id || 'usr_current',
+        id: persistedUser?.id || firebaseUser?.uid || activeUser?.id || 'usr_current',
         name: persistedUser?.name || updatedName,
         email: persistedUser?.email || emailValue,
         role: currentRoleBadge,
-        avatar_url: persistedUser?.avatar_url ?? avatarUrlInput,
+        avatar_url: avatarUrlInput || persistedUser?.avatar_url,
         bio: persistedUser?.bio ?? bioInput,
         headline: persistedUser?.headline ?? headlineInput,
         portfolio_statement: persistedUser?.portfolio_statement ?? portfolioStatement,
@@ -589,10 +332,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         }
       }
 
-      setProfileSuccessMsg('Profile and portfolio updated successfully');
+      setProfileSuccessMsg(
+        firebaseUser
+          ? 'Profile and portfolio saved to Firebase Firestore.'
+          : 'Sign in to save profile changes to your cloud workspace.'
+      );
       setTimeout(() => setProfileSuccessMsg(null), 3500);
     } catch (err: any) {
-      setProfileErrorMsg(err.message || 'Failed to update profile. Please try again.');
+      setProfileErrorMsg(formatAuthError(err));
     } finally {
       setIsSavingProfile(false);
     }
@@ -600,23 +347,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
   // View A: Log Out action
   const handleLogOut = async () => {
-    if (supabase) {
-      try {
-        await supabase.auth.signOut();
-      } catch (err) {
-        console.warn('Supabase signOut error:', err);
-      }
-    }
-
     try {
-      await api.logout();
-    } catch {
-      // Non-blocking
+      await signOutFirebase();
+    } catch (err) {
+      console.warn('Firebase signOut error:', err);
     }
 
     clearSessionToken();
     localStorage.removeItem('sb-token');
-    localStorage.removeItem('canvrlab_demo_mode');
     localStorage.setItem('canvrlab_logged_out', 'true');
 
     setActiveUser(null);
@@ -633,7 +371,37 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   };
 
-  // View B: Sign In action
+  // View B: Google Sign-In via Firebase Popup
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    setAuthSuccessNotice(null);
+    setGoogleLoading(true);
+    try {
+      const assignedRole: Role = authSelectedRole === 'Creator' ? 'designer' : 'client';
+      const user = await signInWithGoogle(assignedRole);
+      localStorage.removeItem('canvrlab_logged_out');
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+
+      setActiveUser(user);
+      setIsAuthenticated(true);
+      setFullNameInput(user.name);
+      setEmailValue(user.email);
+      setAvatarUrlInput(user.avatar_url || '');
+      setCurrentRoleBadge(user.role);
+      setViewState('profile');
+
+      if (onAuthSuccess) onAuthSuccess(user);
+      if (onSelectRole) onSelectRole(user.role);
+      setAuthSuccessNotice(`Welcome, ${user.name}! Signed in with Google.`);
+      setTimeout(() => setAuthSuccessNotice(null), 2500);
+    } catch (err: any) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  // View B: Sign In action via Firebase Auth
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -655,17 +423,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setAuthLoading(true);
 
     try {
-      localStorage.removeItem('canvrlab_demo_mode');
-      const loginRes = await api.login({ email, password });
-
-      if (!loginRes?.user || !loginRes?.token) {
-        throw new Error('Authentication server did not return a valid session token.');
-      }
-
-      const authenticatedUser: User = loginRes.user;
-
+      const authenticatedUser = await signInWithEmail(email, password);
       localStorage.removeItem('canvrlab_logged_out');
-      saveSessionToken(loginRes.token);
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(authenticatedUser));
 
       setActiveUser(authenticatedUser);
@@ -690,63 +449,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   };
 
-  // Instant Demo Access inside Profile drawer (syncs real backend session when reachable)
-  const handleQuickDemoAccess = async (accountKey: 'designer' | 'client' | 'studio-lead') => {
-    setAuthError(null);
-    setAuthSuccessNotice(null);
-    setAuthLoading(true);
-
-    const demoEmail =
-      accountKey === 'designer'
-        ? 'adesola@canvrlab.com'
-        : accountKey === 'client'
-        ? 'steven@okoromedia.ng'
-        : 'adesolayinsola@gmail.com';
-    const targetRole: Role = accountKey === 'client' ? 'client' : 'designer';
-    const seedUser =
-      INITIAL_DATA.users.find((u) => u.email === demoEmail) ||
-      INITIAL_DATA.users.find((u) => u.role === targetRole) ||
-      INITIAL_DATA.users[0];
-    let resolvedUser: User = { ...seedUser, email: demoEmail, role: targetRole };
-    let backendSynced = false;
-
-    try {
-      const res = await Promise.race([
-        api.login({ email: demoEmail, password: 'canvrlab_demo_2026' }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
-      ]);
-      if (res && res.user && res.token) {
-        saveSessionToken(res.token);
-        localStorage.removeItem('canvrlab_demo_mode');
-        resolvedUser = res.user;
-        backendSynced = true;
-      }
-    } catch {
-      // Fallback to local demo preview only when backend is unreachable
-    } finally {
-      setAuthLoading(false);
-    }
-
-    if (!backendSynced) {
-      localStorage.setItem('canvrlab_demo_mode', 'true');
-    }
-    localStorage.removeItem('canvrlab_logged_out');
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolvedUser));
-
-    setActiveUser(resolvedUser);
-    setIsAuthenticated(true);
-    setFullNameInput(resolvedUser.name);
-    setEmailValue(resolvedUser.email);
-    setAvatarUrlInput(resolvedUser.avatar_url || '');
-    setCurrentRoleBadge(resolvedUser.role);
-    setViewState('profile');
-
-    if (onAuthSuccess) onAuthSuccess(resolvedUser);
-    if (onSelectRole) onSelectRole(resolvedUser.role);
-    onClose();
-  };
-
-  // View B: Create Account action
+  // View B: Create Account action via Firebase Auth
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -778,21 +481,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setAuthLoading(true);
 
     try {
-      const regRes = await api.register({
-        name: fullName,
-        email,
-        password,
-        role: assignedRole,
-      });
-
-      if (!regRes?.user || !regRes?.token) {
-        throw new Error('Account registration did not issue a valid session token.');
-      }
-
-      const newUser: User = regRes.user;
-      localStorage.removeItem('canvrlab_demo_mode');
+      const newUser = await registerWithEmail(fullName, email, password, assignedRole);
       localStorage.removeItem('canvrlab_logged_out');
-      saveSessionToken(regRes.token);
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(newUser));
 
       setActiveUser(newUser);
@@ -806,8 +496,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       if (onAuthSuccess) onAuthSuccess(newUser);
       if (onSelectRole) onSelectRole(newUser.role);
 
-      setProfileSuccessMsg('Welcome! Your account is active and workspace ready.');
-      setTimeout(() => setProfileSuccessMsg(null), 3500);
+      setProfileSuccessMsg('Account created! Verify your email to enable Firestore cloud saves, or use Google Sign-In.');
+      setTimeout(() => setProfileSuccessMsg(null), 5000);
     } catch (err: any) {
       setAuthError(formatAuthError(err));
     } finally {
@@ -815,7 +505,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   };
 
-  // View B: Forgot Password (Sends email recovery link via backend API)
+  // View B: Forgot Password via Firebase Auth
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -829,7 +519,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setForgotPasswordLoading(true);
 
     try {
-      await api.forgotPassword(email);
+      await sendPasswordReset(email);
       setForgotPasswordSuccess(true);
     } catch (err: any) {
       setAuthError(formatAuthError(err));
@@ -979,6 +669,30 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <p className="text-xs text-stone-500 font-mono truncate mt-0.5">
                     {displayEmail}
                   </p>
+                  <div className="flex items-center gap-2 mt-1 text-[11px] font-mono">
+                    <span className="text-stone-600 font-semibold">
+                      Plan:{' '}
+                      <strong className="text-[#f97316]">
+                        {activeUser?.plan_tier === 'agency'
+                          ? 'Studio & Agency'
+                          : activeUser?.plan_tier === 'pro'
+                          ? 'Freelancer Pro'
+                          : 'Starter Solo'}
+                      </strong>
+                    </span>
+                    {onOpenUpgrade && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenUpgrade();
+                        }}
+                        className="text-[#f97316] font-bold hover:underline cursor-pointer"
+                      >
+                        {activeUser?.plan_tier && activeUser.plan_tier !== 'starter' ? 'Manage' : 'Upgrade'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1088,56 +802,6 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         readOnly
                         className="w-full bg-stone-100 border border-stone-200 text-stone-500 rounded-xl pl-10 pr-3.5 py-2.5 text-xs font-mono cursor-not-allowed select-none"
                       />
-                    </div>
-                  </div>
-
-                  {/* Active Workspace Role Selector */}
-                  <div className="space-y-1.5 pt-1">
-                    <label className="block text-xs font-medium text-stone-700">
-                      Active Workspace Role
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentRoleBadge('designer');
-                          if (onSelectRole) onSelectRole('designer');
-                        }}
-                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                          currentRoleBadge === 'designer'
-                            ? 'bg-[#f97316] text-white border-transparent shadow-xs'
-                            : 'bg-stone-50 border-stone-200 text-stone-800 hover:bg-stone-100'
-                        }`}
-                      >
-                        <div className="font-heading font-bold text-xs flex items-center justify-between">
-                          <span>Designer</span>
-                          {currentRoleBadge === 'designer' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                        </div>
-                        <span className={`text-[10px] mt-0.5 block ${currentRoleBadge === 'designer' ? 'text-white/80' : 'text-stone-500'}`}>
-                          Upload &amp; manage deliverable proofs
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentRoleBadge('client');
-                          if (onSelectRole) onSelectRole('client');
-                        }}
-                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                          currentRoleBadge === 'client'
-                            ? 'bg-[#f97316] text-white border-transparent shadow-xs'
-                            : 'bg-stone-50 border-stone-200 text-stone-800 hover:bg-stone-100'
-                        }`}
-                      >
-                        <div className="font-heading font-bold text-xs flex items-center justify-between">
-                          <span>Client Reviewer</span>
-                          {currentRoleBadge === 'client' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                        </div>
-                        <span className={`text-[10px] mt-0.5 block ${currentRoleBadge === 'client' ? 'text-white/80' : 'text-stone-500'}`}>
-                          Stick pushpins &amp; sign approvals
-                        </span>
-                      </button>
                     </div>
                   </div>
 
@@ -1458,40 +1122,44 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 </div>
               )}
 
-              {/* Instant Demo Access (Bypass Auth) */}
-              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-heading font-bold text-stone-800">
-                    Instant Demo Workspace (No Login Required)
-                  </span>
+              {/* Primary Google Sign-In via Firebase Auth */}
+              {authTab !== 'forgot-password' && (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={googleLoading || authLoading}
+                    className="w-full py-2.5 px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-900 text-xs font-semibold flex items-center justify-center gap-2.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                      />
+                    </svg>
+                    <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+                  </button>
+                  <div className="relative flex items-center">
+                    <div className="flex-grow border-t border-stone-200" />
+                    <span className="shrink mx-3 text-[10px] font-mono uppercase tracking-wider text-stone-400">
+                      or use email
+                    </span>
+                    <div className="flex-grow border-t border-stone-200" />
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={() => handleQuickDemoAccess('designer')}
-                    className="px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    Creator: Israel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={() => handleQuickDemoAccess('client')}
-                    className="px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    Client: Steven
-                  </button>
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={() => handleQuickDemoAccess('studio-lead')}
-                    className="col-span-2 px-2.5 py-2 rounded-lg border border-stone-200 bg-white hover:border-[#f97316] hover:text-[#f97316] text-stone-800 text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    Studio Lead: Adesola Yinsola
-                  </button>
-                </div>
-              </div>
+              )}
 
               {/* Link to Dedicated Login Page */}
               <div className="mb-4 p-3 rounded-xl bg-orange-500/[0.05] border border-orange-500/15 flex items-center justify-between text-xs">

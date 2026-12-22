@@ -11,12 +11,12 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { CheckCircle2, AlertCircle, ShieldCheck, Wifi, WifiOff, Info, RefreshCw, X } from 'lucide-react';
-import { Project, User, Role, Asset, Annotation, PinCategory, PinPriority, MarkupType, ResolutionStatus } from './server/types';
-import { INITIAL_DATA } from './shared/seedData';
+import { CheckCircle2, AlertCircle, ShieldCheck, WifiOff, Info, X } from 'lucide-react';
+import { Project, User, Role, Asset, Annotation, PinCategory, PinPriority, MarkupType, ResolutionStatus, PlanTier, BillingCycle } from './server/types';
 import { Theme } from './types/theme';
-import { api, setActiveGuestToken } from './api/client';
-import { supabase } from './lib/supabase';
+import { useFirebaseAuth } from './contexts/FirebaseProvider';
+import { auth, formatFriendlyFirebaseError } from './lib/firebase';
+import { firestoreService } from './services/firestoreService';
 import { useDeviceScreen } from './hooks/useDeviceScreen';
 import {
   clearSessionToken,
@@ -48,6 +48,8 @@ import { LandingPage } from './components/LandingPage';
 import { LoginPage } from './components/LoginPage';
 import { Footer } from './components/Footer';
 import { StudioMenuDrawer } from './components/StudioMenuDrawer';
+import { AdobeExportModal } from './components/AdobeExportModal';
+import { PaywallModal } from './components/PaywallModal';
 import { realtime, OnlineUser, RealtimeEvent } from './utils/realtime';
 import { DashboardActivityEvent } from './components/FreelancerDashboard';
 
@@ -72,6 +74,7 @@ const DEFAULT_CLIENT: User = {
 };
 
 export default function App() {
+  const { firebaseUser, appUser, authReady, signOutFirebase, refreshProfile } = useFirebaseAuth();
   // Real-time device screen detection (Mobile, Tablet, Laptop, Desktop, Touch, Orientation)
   const { isMobile, dimensions } = useDeviceScreen();
 
@@ -84,7 +87,7 @@ export default function App() {
   });
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const [sandboxProject, setSandboxProject] = useState<Project | null>(null);
+  const [guestReviewToken, setGuestReviewToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentRole, setCurrentRole] = useState<Role>(() => {
     try {
@@ -133,9 +136,8 @@ export default function App() {
 
   const handleNavigate = (view: AppView) => {
     setActiveProjectId(null);
-    setSandboxProject(null);
+    setGuestReviewToken(null);
     setCurrentView(view);
-    api.trackAnalytics('page_view', { view });
     try {
       const url = new URL(window.location.href);
       url.searchParams.set('page', view);
@@ -161,6 +163,14 @@ export default function App() {
   const [isUploadVersionModalOpen, setIsUploadVersionModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [isPortfolioModalOpen, setIsPortfolioModalOpen] = useState(false);
+  const [isAdobeExportOpen, setIsAdobeExportOpen] = useState(false);
+  const [paywallState, setPaywallState] = useState<{
+    open: boolean;
+    reason?: string;
+    initialPlan: PlanTier;
+    initialCycle: BillingCycle;
+    key: number;
+  }>({ open: false, initialPlan: 'pro', initialCycle: 'monthly', key: 0 });
   const [auditProject, setAuditProject] = useState<Project | null>(null);
 
   // Toast feedback & live update popup
@@ -241,8 +251,8 @@ export default function App() {
 
     // Automatically detect server or database errors
     const lower = (message || '').toLowerCase();
-    const isServerError = lower.includes('server error') || lower.includes('database error') || lower.includes('supabase');
-    const resolvedTitle = title || (isServerError ? 'Server / Database Error' : undefined);
+    const isServerError = lower.includes('server error') || lower.includes('database error') || lower.includes('firestore');
+    const resolvedTitle = title || (isServerError ? 'Database Notice' : undefined);
 
     setToast({ message, type, title: resolvedTitle });
     
@@ -259,7 +269,7 @@ export default function App() {
       setIsOnline(false);
       setToast({
         title: 'User is offline',
-        message: 'Internet connection lost. Live updates and Supabase database sync are paused.',
+        message: 'Internet connection lost. Live updates and Firebase Firestore sync are paused.',
         type: 'offline',
       });
     };
@@ -268,7 +278,7 @@ export default function App() {
       setIsOnline(true);
       setToast({
         title: 'User is back online',
-        message: 'Internet connection restored. Synchronized with studio & Supabase database.',
+        message: 'Internet connection restored. Synchronized with Firebase Firestore.',
         type: 'success',
       });
     };
@@ -292,8 +302,11 @@ export default function App() {
     };
   }, []);
 
-  // Load projects and authenticated user from API on initial mount & handle query tokens
+  // Load projects from Firebase Firestore once Firebase Auth readiness gate opens
   useEffect(() => {
+    if (!authReady) return;
+    let cancelled = false;
+
     async function init() {
       try {
         setLoading(true);
@@ -307,25 +320,29 @@ export default function App() {
           setCurrentView(pageParam);
         }
 
-        // 1. Tokenized Guest Portal entry (isolated exclusively to the single shared project)
+        // 1. Tokenized Guest Portal entry via Firestore sharedReviews (zero-login capability URL)
         if (token) {
           try {
-            setActiveGuestToken(token);
-            const guestProj = await api.getProjectByGuestToken(token);
-            setProjects([guestProj]);
-            setActiveProjectId(guestProj.id);
-            setCurrentRole('client');
-            showToast(`Guest access granted for "${guestProj.title}" via secure token!`, 'info');
-            setLoading(false);
-            return;
+            const guestProj = await firestoreService.getSharedReviewByToken(token);
+            if (cancelled) return;
+            if (guestProj) {
+              setGuestReviewToken(token);
+              setIsLoggedOut(false);
+              setProjects([guestProj]);
+              setActiveProjectId(guestProj.id);
+              setCurrentRole('client');
+              showToast(`Guest review opened for "${guestProj.title}".`, 'info');
+              setLoading(false);
+              return;
+            }
+            showToast('This client review link is invalid or has expired.', 'warn');
           } catch (e: any) {
-            setActiveGuestToken(null);
             console.warn('Guest token validation failed:', e);
             showToast(e?.message || 'Guest review link is invalid or expired.', 'warn');
           }
         }
 
-        if (localStorage.getItem('canvrlab_logged_out') === 'true') {
+        if (localStorage.getItem('canvrlab_logged_out') === 'true' && !firebaseUser) {
           setIsLoggedOut(true);
           setProjects([]);
           clearAllProjectCaches();
@@ -336,147 +353,67 @@ export default function App() {
           return;
         }
 
-        // 2. Authoritative Session Check from SQL Server via Bearer Header / Cookies
-        let authenticatedUser: User | null = null;
-        try {
-          const authRes = await api.getMe();
-          if (authRes.authenticated && authRes.user) {
-            authenticatedUser = authRes.user;
-            const u = authRes.user;
-            setIsLoggedOut(false);
-            if (u.role === 'designer') {
-              setDesignerUser(u);
-              setCurrentRole('designer');
-            } else {
-              setClientUser(u);
-              setCurrentRole('client');
-            }
-            try {
-              localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(u));
-            } catch {}
-          }
-        } catch (e) {
-          console.warn('Session check failed:', e);
-        }
-
-        // 2b. Demo Bypass Restoration when user entered Demo Mode without a backend token
-        const isDemoModeActive = localStorage.getItem('canvrlab_demo_mode') === 'true';
-        if (!authenticatedUser && isDemoModeActive) {
-          let demoUser: User = DEFAULT_DESIGNER;
-          try {
-            const stored = localStorage.getItem(USER_STORAGE_KEY);
-            if (stored) {
-              const parsed = JSON.parse(stored);
-              if (parsed?.id && parsed?.email) demoUser = parsed;
-            }
-          } catch {}
-          authenticatedUser = demoUser;
+        // 2. Authenticated Firebase User
+        if (firebaseUser && appUser) {
+          localStorage.removeItem('canvrlab_logged_out');
           setIsLoggedOut(false);
-          if (demoUser.role === 'designer') {
-            setDesignerUser(demoUser);
+          if (appUser.role === 'designer') {
+            setDesignerUser(appUser);
             setCurrentRole('designer');
           } else {
-            setClientUser(demoUser);
+            setClientUser(appUser);
             setCurrentRole('client');
           }
-        }
+          try {
+            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(appUser));
+          } catch {}
 
-        if (!authenticatedUser) {
-          setIsLoggedOut(true);
-          setProjects([]);
-          clearAllProjectCaches();
-          if (pageParam === 'dashboard') {
-            setCurrentView('login');
+          if (firebaseUser.emailVerified) {
+            try {
+              const ownedProjects = await firestoreService.listUserProjects();
+              if (cancelled) return;
+              setProjects(ownedProjects);
+              try {
+                localStorage.setItem(getProjectsCacheKey(appUser.id), JSON.stringify(ownedProjects));
+              } catch {}
+              if (reviewId && ownedProjects.length > 0) {
+                const target = ownedProjects.find((p) => p.id === reviewId);
+                if (target) {
+                  setActiveProjectId(target.id);
+                  setCurrentRole(appUser.role);
+                }
+              }
+            } catch (listErr) {
+              console.warn('Could not fetch projects from Firestore:', listErr);
+              setProjects([]);
+            }
+          } else {
+            setProjects([]);
           }
           setLoading(false);
           return;
         }
 
-        // 3. Load ONLY this authenticated user's isolated SQLite vault projects (or Demo seed fallback)
-        try {
-          const list = await api.getProjects();
-          const ownedProjects = Array.isArray(list) ? list : [];
-          if (ownedProjects.length === 0 && isDemoModeActive) {
-            throw new Error('Empty demo list, use seed fallback');
-          }
-          setProjects(ownedProjects);
-          try {
-            localStorage.setItem(getProjectsCacheKey(authenticatedUser.id), JSON.stringify(ownedProjects));
-          } catch {}
-
-          if (reviewId && ownedProjects.length > 0) {
-            const target = ownedProjects.find((p) => p.id === reviewId);
-            if (target) {
-              setActiveProjectId(target.id);
-              setCurrentRole(authenticatedUser.role);
-            }
-          }
-        } catch (listErr) {
-          if (isDemoModeActive) {
-            let demoProjects: Project[] = [];
-            try {
-              const cached = localStorage.getItem(getProjectsCacheKey(authenticatedUser.id));
-              if (cached) {
-                const parsed = JSON.parse(cached);
-                if (Array.isArray(parsed) && parsed.length > 0) demoProjects = parsed;
-              }
-            } catch {}
-            if (demoProjects.length === 0) {
-              demoProjects = JSON.parse(JSON.stringify(INITIAL_DATA.projects));
-            }
-            setProjects(demoProjects);
-            if (reviewId && demoProjects.length > 0) {
-              const target = demoProjects.find((p) => p.id === reviewId);
-              if (target) {
-                setActiveProjectId(target.id);
-                setCurrentRole(authenticatedUser.role);
-              }
-            }
-          } else {
-            console.warn('Could not fetch user vault projects from backend:', listErr);
-            setProjects([]);
-          }
+        // 4. Signed out
+        setIsLoggedOut(true);
+        setProjects([]);
+        clearAllProjectCaches();
+        if (pageParam === 'dashboard') {
+          setCurrentView('login');
         }
       } catch (err: any) {
         console.error('Failed to initialize workspace session', err);
         setProjects([]);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     init();
-
-    const authSub = supabase
-      ? supabase.auth.onAuthStateChange((event, session) => {
-          if (localStorage.getItem('canvrlab_logged_out') === 'true') return;
-          if (session?.user && event === 'USER_UPDATED') {
-            const u = session.user;
-            const name = u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split('@')[0] || 'User';
-            const role: Role = u.user_metadata?.role || 'designer';
-            const updatedUser: User = {
-              id: u.id,
-              name,
-              email: u.email || '',
-              role,
-              company: u.user_metadata?.company,
-              avatar_url: u.user_metadata?.avatar_url,
-            };
-            if (role === 'designer') {
-              setDesignerUser(updatedUser);
-              setCurrentRole('designer');
-            } else {
-              setClientUser(updatedUser);
-              setCurrentRole('client');
-            }
-          }
-        }).data
-      : null;
-
     return () => {
-      authSub?.subscription.unsubscribe();
+      cancelled = true;
     };
-  }, []);
+  }, [authReady, firebaseUser, appUser]);
 
   const activeAuthenticatedUser =
     isLoggedOut || localStorage.getItem('canvrlab_logged_out') === 'true'
@@ -537,8 +474,8 @@ export default function App() {
 
         if (event.project) {
           setProjects((prev) => prev.map((p) => (p.id === event.projectId ? event.project! : p)));
-        } else {
-          api.getProjects().then((list) => {
+        } else if (auth.currentUser?.emailVerified) {
+          firestoreService.listUserProjects().then((list) => {
             if (Array.isArray(list)) setProjects(list);
           }).catch(() => {});
         }
@@ -568,8 +505,8 @@ export default function App() {
 
         if (event.project) {
           setProjects((prev) => prev.map((p) => (p.id === event.projectId ? event.project! : p)));
-        } else {
-          api.getProjects().then((list) => {
+        } else if (auth.currentUser?.emailVerified) {
+          firestoreService.listUserProjects().then((list) => {
             if (Array.isArray(list)) setProjects(list);
           }).catch(() => {});
         }
@@ -598,34 +535,6 @@ export default function App() {
       unsubscribe();
     };
   }, []);
-
-  // Real-time Simulation Triggers
-  const handleSimulateClientOnline = () => {
-    const simUser: OnlineUser = {
-      id: 'usr_client_sim',
-      name: 'Mathew Epon',
-      role: 'client',
-      email: 'mathew@lumina.ng',
-      projectId: projects[0]?.id,
-      connectedAt: new Date().toISOString(),
-    };
-    setOnlineUsers((prev) => {
-      const filtered = prev.filter((u) => u.id !== simUser.id);
-      return [...filtered, simUser];
-    });
-    setLiveActivityFeed((prev) => [
-      {
-        id: `act_${Date.now()}`,
-        type: 'presence',
-        title: 'Client is Online',
-        message: `${simUser.name} (Commercial Client) is now actively online in studio.`,
-        timestamp: 'Just now',
-        actorName: simUser.name,
-      },
-      ...prev.slice(0, 24),
-    ]);
-    showToast(`🟢 Client ${simUser.name} connected to live studio review session`, 'info');
-  };
 
   const handleAddTeamMember = (projectId: string, memberData: { name: string; email: string; role: string }) => {
     const newMember = {
@@ -670,48 +579,6 @@ export default function App() {
     showToast(`Invited ${newMember.name} (${newMember.role.replace('_', ' ')}) to project team!`, 'success');
   };
 
-  const handleSimulatePushPin = async (projectId?: string) => {
-    const targetProject = projects.find((p) => p.id === projectId) || projects[0];
-    if (!targetProject) return;
-    const activeAsset = targetProject.assets.find((a) => a.is_active) || targetProject.assets[0];
-    if (!activeAsset) return;
-
-    try {
-      const pinNum = activeAsset.annotations.length + 1;
-      const coordX = Math.floor(25 + Math.random() * 50);
-      const coordY = Math.floor(30 + Math.random() * 40);
-      const { annotation: newPin, project: updatedProject } = await api.createAnnotation(targetProject.id, activeAsset.id, {
-        coord_x: coordX,
-        coord_y: coordY,
-        category: 'visual',
-        priority: 'medium',
-        created_by: 'Mathew Epon (Client)',
-        initial_message: `Client revision #${pinNum}: Verify brand typography clearspace and edge margins at (${coordX}%, ${coordY}%).`,
-      });
-
-      setProjects((prev) => prev.map((p) => (p.id === updatedProject.id ? updatedProject : p)));
-      showToast(`📌 Commercial Client pushed marker #${newPin.pin_number} on "${targetProject.title}"`, 'info');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to simulate pin', 'warn');
-    }
-  };
-
-  const handleSimulateClientReview = async (projectId?: string) => {
-    const targetProject = projects.find((p) => p.id === projectId) || projects[0];
-    if (!targetProject) return;
-
-    try {
-      const nextStage = targetProject.approval_stage === 'awaiting_client_review' ? 'changes_requested' : 'awaiting_client_review';
-      const updated = await api.updateApprovalStage(targetProject.id, nextStage);
-      if (updated) {
-        setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      }
-      showToast(`📋 Client reviewed "${targetProject.title}": Status set to ${nextStage === 'changes_requested' ? 'Revisions Requested' : 'In Review'}`, 'success');
-    } catch (err: any) {
-      showToast(err.message || 'Failed to simulate review', 'warn');
-    }
-  };
-
   const handleRoleChange = (role: Role) => {
     setCurrentRole(role);
     showToast(
@@ -731,12 +598,54 @@ export default function App() {
     ? null
     : currentRole === 'designer' ? designerUser : clientUser;
 
-  const isDemoMode = () => localStorage.getItem('canvrlab_demo_mode') === 'true';
+  const currentPlan: PlanTier = appUser?.plan_tier || designerUser?.plan_tier || 'starter';
+
+  const openPaywall = useCallback(
+    (reason?: string, initialPlan: PlanTier = 'pro', initialCycle: BillingCycle = 'monthly') => {
+      setPaywallState((prev) => ({
+        open: true,
+        reason,
+        initialPlan,
+        initialCycle,
+        key: prev.key + 1,
+      }));
+    },
+    []
+  );
+
+  const handleConfirmPlan = useCallback(
+    async (params: { planTier: PlanTier; billingCycle: BillingCycle; subscriptionRef?: string }) => {
+      if (!firebaseUser || !firebaseUser.emailVerified) {
+        showToast('Please sign in with a verified account to activate a paid plan.', 'warn');
+        handleNavigate('login');
+        throw new Error('Sign in with a verified account to complete your upgrade.');
+      }
+      const updatedUser = await firestoreService.updateUserSubscription(firebaseUser.uid, params);
+      try {
+        await refreshProfile();
+      } catch {
+        // Profile already updated in local state below
+      }
+      if (updatedUser.role === 'client') {
+        setClientUser(updatedUser);
+      } else {
+        setDesignerUser(updatedUser);
+      }
+      try {
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(updatedUser));
+      } catch {}
+      showToast(
+        `${params.planTier.toUpperCase()} plan (${params.billingCycle}) is now active on your account.`,
+        'success'
+      );
+    },
+    [firebaseUser, refreshProfile, showToast]
+  );
 
   const commitProjects = (nextProjects: Project[], uid?: string) => {
     setProjects(nextProjects);
     const targetId = uid || currentUser?.id;
-    if (targetId) {
+    if (targetId && !guestReviewToken) {
       try {
         localStorage.setItem(getProjectsCacheKey(targetId), JSON.stringify(nextProjects));
       } catch {}
@@ -744,12 +653,8 @@ export default function App() {
   };
 
   const syncAuthenticatedSession = async (user: User, redirectToDashboard = false) => {
-    const demoBypass = localStorage.getItem('canvrlab_demo_mode') === 'true';
-    if (!demoBypass) {
-      clearAllProjectCaches();
-    }
-    setActiveGuestToken(null);
-    setSandboxProject(null);
+    clearAllProjectCaches();
+    setGuestReviewToken(null);
     setActiveProjectId(null);
     setAuditProject(null);
     setOnlineUsers([]);
@@ -766,40 +671,19 @@ export default function App() {
     try {
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
     } catch {}
-    try {
-      const list = await api.getProjects();
-      const nextProjects = Array.isArray(list) ? list : [];
-      if (nextProjects.length === 0 && demoBypass) {
-        throw new Error('Empty backend projects in demo bypass');
-      }
-      setProjects(nextProjects);
+    if (firebaseUser?.emailVerified) {
       try {
-        localStorage.setItem(getProjectsCacheKey(user.id), JSON.stringify(nextProjects));
-      } catch {}
-    } catch {
-      if (demoBypass) {
-        let demoProjects: Project[] = [];
-        try {
-          const cached = localStorage.getItem(getProjectsCacheKey(user.id));
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed) && parsed.length > 0) demoProjects = parsed;
-          }
-        } catch {}
-        if (demoProjects.length === 0) {
-          demoProjects = JSON.parse(JSON.stringify(INITIAL_DATA.projects));
-        }
-        commitProjects(demoProjects, user.id);
-      } else {
+        const nextProjects = await firestoreService.listUserProjects();
+        commitProjects(nextProjects, user.id);
+      } catch (err) {
+        console.warn('Firestore project load notice:', err);
         setProjects([]);
       }
+    } else {
+      setProjects([]);
     }
-    showToast(
-      demoBypass
-        ? `Demo workspace active as ${user.name} (Auth bypassed).`
-        : `Welcome, ${user.name}! Workspace session active.`,
-      'success'
-    );
+
+    showToast(`Welcome, ${user.name}! Connected to Firebase Firestore.`, 'success');
     if (redirectToDashboard) {
       handleNavigate('dashboard');
     }
@@ -807,16 +691,14 @@ export default function App() {
 
   const handleLogoutComplete = async () => {
     try {
-      await api.logout();
+      await signOutFirebase();
     } catch {}
     clearSessionToken();
     clearAllProjectCaches();
-    setActiveGuestToken(null);
-    localStorage.removeItem('canvrlab_demo_mode');
+    setGuestReviewToken(null);
     localStorage.setItem('canvrlab_logged_out', 'true');
     setIsLoggedOut(true);
     setProjects([]);
-    setSandboxProject(null);
     setActiveProjectId(null);
     setAuditProject(null);
     setOnlineUsers([]);
@@ -828,43 +710,36 @@ export default function App() {
   };
 
   const handleResetDemo = async () => {
-    if (!currentUser || isLoggedOut) {
-      showToast('Please sign in to load a workspace sample.', 'warn');
+    if (!currentUser || isLoggedOut || !firebaseUser?.emailVerified) {
+      showToast('Please sign in with a verified account to load a sample project.', 'warn');
       handleNavigate('login');
       return;
     }
     try {
-      const resetList = await api.resetDemo();
-      const nextProjects = Array.isArray(resetList) ? resetList : [];
+      const nextProjects = await firestoreService.seedSampleProject();
       commitProjects(nextProjects, currentUser.id);
       setActiveProjectId(null);
-      setSandboxProject(null);
-      showToast('Loaded sample identity project into your private workspace.', 'success');
+      showToast('Loaded sample identity project into Firebase Firestore.', 'success');
     } catch (e: any) {
-      if (isDemoMode()) {
-        const seeded = JSON.parse(JSON.stringify(INITIAL_DATA.projects));
-        commitProjects(seeded, currentUser.id);
-        setActiveProjectId(null);
-        setSandboxProject(null);
-        showToast('Restored demo sample project locally.', 'success');
-      } else {
-        showToast(e?.message || 'Unable to load sample project.', 'warn');
-      }
+      showToast(formatFriendlyFirebaseError(e, 'Unable to load sample project.'), 'warn');
     }
   };
 
   const openProjectCanvas = useCallback(
     async (projectId: string, roleOverride?: Role) => {
       if (!projectId) return;
-      setSandboxProject(null);
       if (roleOverride) {
         setCurrentRole(roleOverride);
       }
       setCurrentView('dashboard');
       setActiveProjectId(projectId);
 
+      if (guestReviewToken || !firebaseUser?.emailVerified) {
+        return;
+      }
+
       try {
-        const freshProject = await api.getProject(projectId);
+        const freshProject = await firestoreService.getProjectById(projectId);
         if (freshProject?.id) {
           setProjects((prev) => {
             const exists = prev.some((p) => p.id === freshProject.id);
@@ -874,16 +749,13 @@ export default function App() {
           });
         }
       } catch (err: any) {
-        if (localStorage.getItem('canvrlab_demo_mode') === 'true') {
-          return;
-        }
         if (!projectsRef.current.some((p) => p.id === projectId)) {
           setActiveProjectId(null);
-          showToast(err?.message || 'Unable to open proofing canvas for this project.', 'warn');
+          showToast(formatFriendlyFirebaseError(err, 'Unable to open proofing canvas for this project.'), 'warn');
         }
       }
     },
-    [showToast]
+    [showToast, firebaseUser, guestReviewToken]
   );
 
   const handleExploreCanvas = () => {
@@ -892,41 +764,75 @@ export default function App() {
       showToast(`Entered live proofing canvas for "${projects[0].title}"`, 'info');
       return;
     }
-
-    const demoPreview = INITIAL_DATA.projects[0];
-    if (demoPreview) {
-      setSandboxProject(demoPreview);
-      showToast(`Previewing interactive canvas sandbox: "${demoPreview.title}"`, 'info');
+    if (!isLoggedOut && currentUser) {
+      handleOpenNewProject();
+      return;
     }
+    showToast('Sign in to open your live proofing canvas.', 'info');
+    handleNavigate('login');
   };
 
-  const activeProject = sandboxProject || projects.find((p) => p.id === activeProjectId) || null;
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
 
   const handleOpenEscrowAudit = () => {
-    const target = activeProject || projects[0] || INITIAL_DATA.projects[0];
+    const target = activeProject || projects[0];
     if (target) {
       setAuditProject(target);
+    } else {
+      showToast('Create or open a project to view its escrow ledger.', 'info');
     }
   };
 
-  // Copy signed guest link
-  const handleCopyGuestLink = (proj?: Project) => {
+  // Publish & copy zero-login client review link backed by Firestore sharedReviews
+  const handleCopyGuestLink = async (proj?: Project) => {
     const target = proj || activeProject;
     if (!target) return;
-    const url = `${window.location.origin}/?review=${target.id}&token=${target.guest_token}`;
-    navigator.clipboard.writeText(url).then(() => {
-      showToast(`Signed Guest Review URL copied! (${target.guest_token})`, 'success');
-    }).catch(() => {
-      showToast(`Signed Guest Review URL: ${url}`, 'info');
-    });
+
+    if (guestReviewToken) {
+      const url = window.location.href;
+      navigator.clipboard.writeText(url).then(() => {
+        showToast('Client review link copied.', 'success');
+      }).catch(() => {
+        showToast(`Client Review URL: ${url}`, 'info');
+      });
+      return;
+    }
+
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to publish a live client review link.', 'warn');
+      return;
+    }
+
+    try {
+      const token = await firestoreService.publishSharedReview(target, currentUser?.name);
+      if (token !== target.guest_token) {
+        setProjects((prev) =>
+          prev.map((p) => (p.id === target.id ? { ...p, guest_token: token } : p))
+        );
+      }
+      const url = `${window.location.origin}/?review=${encodeURIComponent(target.id)}&token=${encodeURIComponent(token)}`;
+      navigator.clipboard.writeText(url).then(() => {
+        showToast('Client review link published & copied!', 'success');
+      }).catch(() => {
+        showToast(`Client Review URL: ${url}`, 'info');
+      });
+    } catch (err: any) {
+      showToast(formatFriendlyFirebaseError(err, 'Unable to publish client review link.'), 'warn');
+    }
   };
 
-  // Guarded Open New Project
+  // Guarded Open New Project (enforces Starter Solo 3-project limit)
   const handleOpenNewProject = () => {
     const loggedOut = isLoggedOut || !currentUser || localStorage.getItem('canvrlab_logged_out') === 'true';
     if (loggedOut) {
       showToast('Please sign in or register to create a new deliverable project.', 'warn');
       handleNavigate('login');
+      return;
+    }
+    if (currentPlan === 'starter' && projects.length >= 3) {
+      openPaywall(
+        'Starter Solo supports up to 3 active deliverable projects. Upgrade to Freelancer Pro for unlimited projects and Adobe Creative Cloud exports.'
+      );
       return;
     }
     setIsNewProjectModalOpen(true);
@@ -939,150 +845,100 @@ export default function App() {
       handleNavigate('login');
       return;
     }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Please verify your email or sign in with Google to save projects.', 'warn');
+      return;
+    }
+    if (currentPlan === 'starter' && projects.length >= 3) {
+      openPaywall(
+        'Starter Solo supports up to 3 active deliverable projects. Upgrade to Freelancer Pro for unlimited projects.'
+      );
+      return;
+    }
     try {
-      const created = await api.createProject({
-        ...data,
-        designer_id: currentUser.id,
+      const created = await firestoreService.createProject({
+        title: data.title,
+        category: data.category,
+        client_name: data.client_name,
+        client_email: data.client_email,
+        client_company: data.client_company,
+        client_phone: data.client_phone,
+        client_whatsapp: data.client_whatsapp,
+        escrow_amount: Number(data.escrow_amount) || 0,
+        deadline: data.deadline,
+        brief: data.brief,
+        initial_file_url: data.initial_file_url,
+        initial_file_name: data.initial_file_name,
+        media_type: data.media_type,
+        tags: data.tags,
       });
       const updated = [created, ...projects.filter((p) => p.id !== created.id)];
       commitProjects(updated);
-      setSandboxProject(null);
       setActiveProjectId(created.id);
-      showToast(`Project "${created.title}" initialized with ₦${created.escrow_amount.toLocaleString('en-NG')} in escrow!`, 'success');
+      showToast(`Project "${created.title}" saved with ₦${created.escrow_amount.toLocaleString('en-NG')} in escrow!`, 'success');
 
       if (data.auto_send_whatsapp && (data.client_whatsapp || data.client_phone)) {
+        let shareToken = created.guest_token;
+        try {
+          shareToken = await firestoreService.publishSharedReview(created, currentUser?.name);
+        } catch {
+          // Non-blocking
+        }
         const phone = (data.client_whatsapp || data.client_phone || '').replace(/[^0-9]/g, '');
-        const url = `${window.location.origin}/?review=${created.id}&token=${created.guest_token}`;
+        const url = `${window.location.origin}/?review=${encodeURIComponent(created.id)}&token=${encodeURIComponent(shareToken)}`;
         const message = encodeURIComponent(`Hello ${created.client_name}, your design proof for "${created.title}" is ready for your review on CanvrLab Studio.\n\nClick here to review & attach pushpin notes: ${url}\n\nMilestone Escrow: ₦${created.escrow_amount.toLocaleString('en-NG')}`);
         const waUrl = phone ? `https://wa.me/${phone}?text=${message}` : `https://api.whatsapp.com/send?text=${message}`;
         window.open(waUrl, '_blank', 'noopener,noreferrer');
       }
     } catch (err: any) {
-      if (isDemoMode()) {
-        const now = new Date().toISOString();
-        const projId = `proj_demo_${Date.now()}`;
-        const escrow = Number(data.escrow_amount) || 0;
-        const localProj: Project = {
-          id: projId,
-          designer_id: currentUser.id,
-          title: data.title || 'Demo Deliverable',
-          category: data.category || 'Brand Identity',
-          client_name: data.client_name || 'Demo Client',
-          client_email: data.client_email || 'client@canvrlab.com',
-          client_company: data.client_company || 'Demo Organization',
-          approval_stage: 'awaiting_client_review',
-          escrow_amount: escrow,
-          escrow_status: escrow > 0 ? 'funded' : 'pending',
-          guest_token: `pm_demo_${Math.random().toString(36).slice(2, 10)}`,
-          created_at: now,
-          deadline: data.deadline,
-          brief: data.brief,
-          assets: data.initial_file_url
-            ? [
-                {
-                  id: `asset_demo_${Date.now()}`,
-                  project_id: projId,
-                  file_name: data.initial_file_name || 'Deliverable_v1.0.png',
-                  media_type: data.media_type || 'raster',
-                  preview_url: data.initial_file_url,
-                  master_vault_key: `vault://demo/${projId}_v1`,
-                  version_number: 1.0,
-                  version_label: 'v1.0',
-                  is_active: true,
-                  uploaded_at: now,
-                  metadata: {
-                    dimensions: { width: 1200, height: 800 },
-                    color_profile: 'sRGB',
-                    format: 'PNG',
-                    file_size_bytes: 512000,
-                    file_size_formatted: '500 KB',
-                    orientation: 'landscape',
-                    dpi: 300,
-                    tags: Array.isArray(data.tags) && data.tags.length > 0 ? data.tags : ['Demo'],
-                  },
-                  annotations: [],
-                },
-              ]
-            : [],
-          escrow_transactions: [],
-        };
-        const updated = [localProj, ...projects];
-        commitProjects(updated);
-        setSandboxProject(null);
-        setActiveProjectId(localProj.id);
-        showToast(`Demo project "${localProj.title}" created locally!`, 'success');
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to create project.'), 'warn');
     }
   };
 
   // Linear Version Ingestion
   const handleSaveNewVersion = async (fileUrl: string, fileName: string, changelog: string) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      showToast('Only the studio designer can upload new versions.', 'info');
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to upload versions.', 'warn');
+      return;
+    }
     try {
-      const result = await api.uploadAssetVersion(activeProject.id, {
+      const result = await firestoreService.addAssetVersion(activeProject.id, {
         file_url: fileUrl,
         file_name: fileName,
         changelog,
       });
       commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
-      showToast(`Linear draft ${result.asset.version_label} ingested into CanvrLab!`, 'success');
+      showToast(`Linear draft ${result.asset.version_label} saved!`, 'success');
     } catch (err: any) {
-      if (isDemoMode()) {
-        const nextNum = (activeProject.assets || []).length + 1;
-        const newAsset: Asset = {
-          id: `asset_demo_${Date.now()}`,
-          project_id: activeProject.id,
-          file_name: fileName,
-          media_type: 'raster',
-          preview_url: fileUrl,
-          master_vault_key: `vault://demo/${activeProject.id}_v${nextNum}`,
-          version_number: nextNum,
-          version_label: `v${nextNum}.0`,
-          is_active: true,
-          changelog,
-          uploaded_at: new Date().toISOString(),
-          metadata: {
-            dimensions: { width: 1200, height: 800 },
-            color_profile: 'sRGB',
-            format: 'Image',
-            file_size_bytes: 512000,
-            file_size_formatted: '500 KB',
-            orientation: 'landscape',
-            dpi: 300,
-            tags: [`v${nextNum}.0`, 'Demo'],
-          },
-          annotations: [],
-        };
-        const updatedProj: Project = {
-          ...activeProject,
-          assets: [...(activeProject.assets || []).map((a) => ({ ...a, is_active: false })), newAsset],
-        };
-        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
-        showToast(`Linear draft ${newAsset.version_label} added in demo mode!`, 'success');
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to upload asset version.'), 'warn');
     }
   };
 
   // Activate Asset Version
   const handleActivateAsset = async (assetId: string) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      const updated: Project = {
+        ...activeProject,
+        assets: (activeProject.assets || []).map((a) => ({ ...a, is_active: a.id === assetId })),
+      };
+      setProjects([updated]);
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to switch versions.', 'warn');
+      return;
+    }
     try {
-      const updated = await api.setActiveAsset(activeProject.id, assetId);
+      const updated = await firestoreService.setActiveAsset(activeProject.id, assetId);
       commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
     } catch (err: any) {
-      if (isDemoMode()) {
-        const updated: Project = {
-          ...activeProject,
-          assets: (activeProject.assets || []).map((a) => ({ ...a, is_active: a.id === assetId })),
-        };
-        commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to switch active version.'), 'warn');
     }
   };
 
@@ -1103,55 +959,39 @@ export default function App() {
     }
   ) => {
     if (!activeProject) return null;
+    if (guestReviewToken) {
+      try {
+        const updatedProj = await firestoreService.submitGuestReviewPin(guestReviewToken, assetId, {
+          ...data,
+          created_by: data.created_by || activeProject.client_name || 'Client Reviewer',
+        });
+        setProjects([updatedProj]);
+        const targetAsset = updatedProj.assets.find((a) => a.id === assetId);
+        const createdPin = targetAsset?.annotations[targetAsset.annotations.length - 1] || null;
+        showToast(
+          createdPin ? `Pushpin #${createdPin.pin_number} submitted!` : 'Feedback submitted!',
+          'success'
+        );
+        return createdPin;
+      } catch (err: any) {
+        showToast(formatFriendlyFirebaseError(err, 'Unable to submit review pin.'), 'warn');
+        return null;
+      }
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to attach pushpins.', 'warn');
+      return null;
+    }
     try {
-      const result = await api.createAnnotation(activeProject.id, assetId, data);
+      const result = await firestoreService.createAnnotation(activeProject.id, assetId, {
+        ...data,
+        is_client: currentRole === 'client',
+      });
       commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Pushpin #${result.annotation.pin_number} attached!`, 'success');
       return result.annotation;
     } catch (err: any) {
-      if (isDemoMode()) {
-        const now = new Date().toISOString();
-        const targetAsset = (activeProject.assets || []).find((a) => a.id === assetId);
-        const pinNum = (targetAsset?.annotations?.length || 0) + 1;
-        const annId = `ann_demo_${Date.now()}`;
-        const newAnn: Annotation = {
-          id: annId,
-          asset_id: assetId,
-          pin_number: pinNum,
-          markup_type: data.markup_type,
-          coord_x: data.coord_x,
-          coord_y: data.coord_y,
-          box_width: data.box_width,
-          box_height: data.box_height,
-          freehand_path: data.freehand_path,
-          category: data.category,
-          priority: data.priority,
-          resolution_status: 'unresolved',
-          is_resolved: false,
-          created_by: data.created_by,
-          created_at: now,
-          comments: [
-            {
-              id: `comm_demo_${Date.now()}`,
-              annotation_id: annId,
-              author_name: data.created_by,
-              is_client: currentRole === 'client',
-              message: data.initial_message,
-              created_at: now,
-            },
-          ],
-        };
-        const updatedProj: Project = {
-          ...activeProject,
-          assets: (activeProject.assets || []).map((a) =>
-            a.id === assetId ? { ...a, annotations: [...(a.annotations || []), newAnn] } : a
-          ),
-        };
-        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
-        showToast(`Pushpin #${pinNum} attached!`, 'success');
-        return newAnn;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to attach pushpin.'), 'warn');
       return null;
     }
   };
@@ -1159,35 +999,26 @@ export default function App() {
   // 3-State Resolution Status
   const handleUpdateAnnotationStatus = async (pinId: string, status: ResolutionStatus) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      showToast('Only the studio designer can update pin resolution status.', 'info');
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to update pin status.', 'warn');
+      return;
+    }
     try {
-      const result = await api.updateAnnotationStatus(activeProject.id, pinId, status, currentUser?.name || 'Reviewer');
+      const result = await firestoreService.updateAnnotationStatus(activeProject.id, pinId, status, currentUser?.name || 'Reviewer');
       commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Pushpin #${result.annotation.pin_number} set to "${status.replace('_', ' ')}"!`, 'info');
     } catch (err: any) {
-      if (isDemoMode()) {
-        let pinNum = 1;
-        const updatedProj: Project = {
-          ...activeProject,
-          assets: (activeProject.assets || []).map((a) => ({
-            ...a,
-            annotations: (a.annotations || []).map((ann) => {
-              if (ann.id !== pinId) return ann;
-              pinNum = ann.pin_number;
-              return { ...ann, resolution_status: status, is_resolved: status === 'resolved' };
-            }),
-          })),
-        };
-        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
-        showToast(`Pushpin #${pinNum} set to "${status.replace('_', ' ')}"!`, 'info');
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to update pushpin status.'), 'warn');
     }
   };
 
-  // Re-edit Annotation Details (message, category, priority, coords)
+  // Re-edit Annotation Details (category, priority, coords)
   const handleEditAnnotation = async (
-    assetId: string,
+    _assetId: string,
     pinId: string,
     data: {
       message?: string;
@@ -1198,81 +1029,71 @@ export default function App() {
     }
   ) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      showToast('Only the studio designer can edit existing annotations.', 'info');
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to edit pushpins.', 'warn');
+      return;
+    }
     try {
-      const result = await api.editAnnotation(activeProject.id, pinId, data);
+      const result = await firestoreService.editAnnotation(activeProject.id, pinId, {
+        category: data.category,
+        priority: data.priority,
+        coord_x: data.coord_x,
+        coord_y: data.coord_y,
+      });
       commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
       showToast(`Pushpin #${result.annotation.pin_number} updated successfully!`, 'success');
     } catch (err: any) {
-      if (isDemoMode()) {
-        const updatedProj: Project = {
-          ...activeProject,
-          assets: (activeProject.assets || []).map((a) =>
-            a.id === assetId
-              ? {
-                  ...a,
-                  annotations: (a.annotations || []).map((ann) =>
-                    ann.id === pinId ? { ...ann, ...data } : ann
-                  ),
-                }
-              : a
-          ),
-        };
-        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
-        showToast('Pushpin updated in demo workspace!', 'success');
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to update pushpin.'), 'warn');
     }
   };
 
   // Add Comment
   const handleAddComment = async (pinId: string, message: string) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      try {
+        const updatedProj = await firestoreService.submitGuestComment(guestReviewToken, pinId, {
+          author_name: activeProject.client_name || currentUser?.name || 'Client Reviewer',
+          message,
+        });
+        setProjects([updatedProj]);
+      } catch (err: any) {
+        showToast(formatFriendlyFirebaseError(err, 'Unable to post comment.'), 'warn');
+      }
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to post comments.', 'warn');
+      return;
+    }
     try {
-      const result = await api.addComment(activeProject.id, pinId, {
+      const result = await firestoreService.addComment(activeProject.id, pinId, {
         author_name: currentUser?.name || 'Reviewer',
         is_client: currentRole === 'client',
         message,
       });
       commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
     } catch (err: any) {
-      if (isDemoMode()) {
-        const updatedProj: Project = {
-          ...activeProject,
-          assets: (activeProject.assets || []).map((a) => ({
-            ...a,
-            annotations: (a.annotations || []).map((ann) =>
-              ann.id === pinId
-                ? {
-                    ...ann,
-                    comments: [
-                      ...(ann.comments || []),
-                      {
-                        id: `comm_demo_${Date.now()}`,
-                        annotation_id: pinId,
-                        author_name: currentUser?.name || 'Reviewer',
-                        is_client: currentRole === 'client',
-                        message,
-                        created_at: new Date().toISOString(),
-                      },
-                    ],
-                  }
-                : ann
-            ),
-          })),
-        };
-        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to post comment.'), 'warn');
     }
   };
 
   // Delete Pin (automatically renumbers remaining pins sequentially)
   const handleDeletePin = async (pinId: string) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      showToast('Only the studio designer can remove pushpins.', 'info');
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to delete pushpins.', 'warn');
+      return;
+    }
 
-    // Optimistic sequential renumbering so UI instantly reflects #1, #2, #3...
     const currentActiveAsset = activeProject.assets.find((a) => a.is_active) || activeProject.assets[0];
     if (currentActiveAsset) {
       const remainingPins = currentActiveAsset.annotations
@@ -1291,7 +1112,7 @@ export default function App() {
     }
 
     try {
-      const updated = await api.deletePin(activeProject.id, pinId);
+      const updated = await firestoreService.deleteAnnotation(activeProject.id, pinId);
       const sanitizedProject: Project = {
         ...updated,
         assets: updated.assets.map((asset) => ({
@@ -1305,29 +1126,33 @@ export default function App() {
       commitProjects(projects.map((p) => (p.id === sanitizedProject.id ? sanitizedProject : p)));
       showToast('Pushpin removed. Remaining pins updated numerically.', 'info');
     } catch (err: any) {
-      if (isDemoMode()) {
-        showToast('Pushpin removed. Remaining pins updated numerically.', 'info');
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to delete pushpin.'), 'warn');
     }
   };
 
   // Request Revisions
   const handleRequestRevisions = async () => {
     if (!activeProject) return;
-    try {
-      const updated = await api.updateApprovalStage(activeProject.id, 'changes_requested');
-      commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
-      showToast(`Revisions requested. Feedback dispatched to designer!`, 'warn');
-    } catch (err: any) {
-      if (isDemoMode()) {
-        const updated: Project = { ...activeProject, approval_stage: 'changes_requested' };
-        commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
-        showToast('Revisions requested in demo workspace!', 'warn');
-        return;
+    if (guestReviewToken) {
+      try {
+        const updated = await firestoreService.submitGuestRevisionRequest(guestReviewToken);
+        setProjects([updated]);
+        showToast('Revisions requested. Your feedback has been saved for the designer.', 'warn');
+      } catch (err: any) {
+        showToast(formatFriendlyFirebaseError(err, 'Unable to request revisions.'), 'warn');
       }
-      showToast(err.message, 'warn');
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to request revisions.', 'warn');
+      return;
+    }
+    try {
+      const updated = await firestoreService.updateApprovalStage(activeProject.id, 'changes_requested');
+      commitProjects(projects.map((p) => (p.id === updated.id ? updated : p)));
+      showToast('Revisions requested. Feedback status updated.', 'warn');
+    } catch (err: any) {
+      showToast(formatFriendlyFirebaseError(err, 'Unable to request revisions.'), 'warn');
     }
   };
 
@@ -1342,11 +1167,34 @@ export default function App() {
     }
   ) => {
     if (!activeProject) return;
+    if (guestReviewToken) {
+      try {
+        const updated = await firestoreService.submitGuestApproval(guestReviewToken, {
+          signature,
+          notes,
+          client_company: reviewerDetails?.client_company,
+          client_name: reviewerDetails?.client_name,
+        });
+        setProjects([updated]);
+        showToast(`Milestone approved and signed by ${signature}.`, 'success');
+        setAuditProject(updated);
+      } catch (err: any) {
+        showToast(formatFriendlyFirebaseError(err, 'Unable to submit approval.'), 'warn');
+      }
+      return;
+    }
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to release milestone escrow.', 'warn');
+      return;
+    }
     try {
-      // If client provided optional company name or adjusted fee during review, update project first
-      if (reviewerDetails?.client_company || (reviewerDetails?.custom_escrow_amount && reviewerDetails.custom_escrow_amount !== activeProject.escrow_amount)) {
+      if (
+        reviewerDetails?.client_company ||
+        (reviewerDetails?.custom_escrow_amount &&
+          reviewerDetails.custom_escrow_amount !== activeProject.escrow_amount)
+      ) {
         try {
-          await api.updateProject(activeProject.id, {
+          await firestoreService.updateProjectDetails(activeProject.id, {
             client_company: reviewerDetails.client_company,
             client_name: reviewerDetails.client_name || signature,
             escrow_amount: reviewerDetails.custom_escrow_amount,
@@ -1356,26 +1204,12 @@ export default function App() {
         }
       }
 
-      const result = await api.releaseEscrow(activeProject.id, { signature, notes });
+      const result = await firestoreService.releaseEscrow(activeProject.id, { signature, notes });
       commitProjects(projects.map((p) => (p.id === result.project.id ? result.project : p)));
-      showToast(`🎉 Milestone Approved! ₦${result.transaction.amount.toLocaleString('en-NG')} disbursed to the verified designer.`, 'success');
+      showToast(`Milestone Approved! ₦${result.transaction.amount.toLocaleString('en-NG')} disbursed to the verified designer.`, 'success');
       setAuditProject(result.project);
     } catch (err: any) {
-      if (isDemoMode()) {
-        const updatedProj: Project = {
-          ...activeProject,
-          approval_stage: 'approved',
-          escrow_status: 'released',
-          client_company: reviewerDetails?.client_company || activeProject.client_company,
-          client_name: reviewerDetails?.client_name || activeProject.client_name,
-          escrow_amount: reviewerDetails?.custom_escrow_amount || activeProject.escrow_amount,
-        };
-        commitProjects(projects.map((p) => (p.id === updatedProj.id ? updatedProj : p)));
-        showToast(`Milestone Approved in demo mode! ₦${updatedProj.escrow_amount.toLocaleString('en-NG')} marked released.`, 'success');
-        setAuditProject(updatedProj);
-        return;
-      }
-      showToast(err.message, 'warn');
+      showToast(formatFriendlyFirebaseError(err, 'Unable to release milestone escrow.'), 'warn');
     }
   };
 
@@ -1446,9 +1280,6 @@ export default function App() {
                 <div className="flex items-center justify-between gap-1.5">
                   <span className="font-heading font-bold text-[11px] truncate">
                     {toast.type === 'offline' ? 'Offline' : toast.title || 'Studio Update'}
-                  </span>
-                  <span className="text-[8px] font-mono px-1 py-0.2 rounded bg-black/10 dark:bg-white/10 opacity-70 shrink-0">
-                    Live
                   </span>
                 </div>
                 <p className="font-normal text-[11px] leading-tight opacity-90 truncate">
@@ -1535,26 +1366,33 @@ export default function App() {
           }`}
         >
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-heading text-[11px] font-bold border border-emerald-500/30">
+            <span className="font-mono text-[11px] font-bold text-emerald-500">
               Client Portal
             </span>
-            <span className="font-heading font-bold text-xs">
-              Client Guest Review Portal &bull; Nigeria
-            </span>
-            <span className="opacity-40 hidden sm:inline">&bull;</span>
+            <span className="opacity-40">&bull;</span>
             <span className="hidden md:inline">
-              Reviewer: <strong>{clientUser.name}</strong> ({clientUser.company})
+              Reviewer:{' '}
+              <strong>
+                {guestReviewToken && activeProject?.client_name
+                  ? activeProject.client_name
+                  : clientUser.name}
+              </strong>{' '}
+              {(guestReviewToken ? activeProject?.client_company : clientUser.company)
+                ? `(${guestReviewToken ? activeProject?.client_company : clientUser.company})`
+                : ''}
             </span>
           </div>
 
           <div className="flex items-center justify-between sm:justify-end gap-3 text-[11px]">
-            <span className="hidden sm:inline">Click artwork to attach coordinate red pushpins</span>
-            <button
-              onClick={() => handleRoleChange('designer')}
-              className="text-amber-600 dark:text-amber-400 hover:underline font-bold cursor-pointer"
-            >
-              Switch to Designer Studio
-            </button>
+            <span className="hidden sm:inline">Click artwork to attach coordinate pushpins</span>
+            {!guestReviewToken && (
+              <button
+                onClick={() => handleRoleChange('designer')}
+                className="text-amber-600 dark:text-amber-400 hover:underline font-bold cursor-pointer"
+              >
+                Switch to Designer Studio
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1572,11 +1410,24 @@ export default function App() {
           <ProofingCanvas
             project={activeProject}
             currentRole={currentRole}
-            currentUser={currentUser || designerUser || clientUser}
+            currentUser={
+              guestReviewToken
+                ? {
+                    id: `guest_${activeProject.id}`,
+                    name: activeProject.client_name || 'Client Reviewer',
+                    email: activeProject.client_email || '',
+                    role: 'client',
+                    company: activeProject.client_company || '',
+                  }
+                : currentUser || designerUser || clientUser
+            }
             theme={theme}
             onBack={() => {
               setActiveProjectId(null);
-              setSandboxProject(null);
+              if (guestReviewToken) {
+                setGuestReviewToken(null);
+                handleNavigate('landing');
+              }
             }}
             onActivateAsset={handleActivateAsset}
             onCreatePin={handleCreatePin}
@@ -1592,6 +1443,21 @@ export default function App() {
             onCopyGuestLink={() => handleCopyGuestLink(activeProject)}
             onlineUsers={onlineUsers}
             onAddTeamMember={handleAddTeamMember}
+            planTier={currentPlan}
+            onOpenAdobeExport={
+              guestReviewToken
+                ? undefined
+                : () => {
+                    if (currentPlan === 'starter') {
+                      openPaywall(
+                        'Adobe Creative Cloud exports (Photoshop/Illustrator JSX, Acrobat XFDF, SVG overlay, CSV & UXP) are available on Freelancer Pro and Studio & Agency plans.'
+                      );
+                    } else {
+                      setIsAdobeExportOpen(true);
+                    }
+                  }
+            }
+            onRequestUpgrade={(reason) => openPaywall(reason)}
           />
         ) : currentView === 'portfolio' ? (
           /* Portfolio Showcase Page */
@@ -1624,10 +1490,24 @@ export default function App() {
           /* Tiered Pricing Matrix & Quota Comparison */
           <PricingPage
             theme={theme}
+            currentPlan={currentPlan}
             onGoToDashboard={() => handleNavigate('dashboard')}
             onNewProject={handleOpenNewProject}
-            onSelectPlan={(planId) => {
-              showToast(`Selected ${planId.toUpperCase()} tier. Invoice & checkout initialized.`, 'info');
+            onSelectPlan={(planId, billingCycle) => {
+              if (planId === 'starter') {
+                showToast('You are on the Starter Solo free tier.', 'info');
+                return;
+              }
+              if (isLoggedOut || !currentUser || !firebaseUser?.emailVerified) {
+                showToast('Sign in with a verified account to upgrade your plan.', 'info');
+                handleNavigate('login');
+                return;
+              }
+              openPaywall(
+                `Activate ${planId === 'agency' ? 'Studio & Agency' : 'Freelancer Pro'} (${billingCycle} billing) for your studio.`,
+                planId,
+                billingCycle
+              );
             }}
           />
         ) : currentView === 'docs' || currentView === 'resources' ? (
@@ -1687,9 +1567,6 @@ export default function App() {
               onCopyGuestLink={(proj) => handleCopyGuestLink(proj)}
               onlineUsers={onlineUsers}
               liveActivityFeed={liveActivityFeed}
-              onSimulateClientOnline={handleSimulateClientOnline}
-              onSimulateClientReview={handleSimulateClientReview}
-              onSimulatePushPin={handleSimulatePushPin}
             />
           ) : (
             /* Client Guest Hub View: 60-30-10 Rule with Real-Time Updates */
@@ -1785,7 +1662,7 @@ export default function App() {
                               {proj.title}
                             </h3>
                             <p className={`text-xs mt-1 font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-[#475569]'}`}>
-                              Designer: <strong>{proj.designer_id === 'usr_designer_1' ? 'Otuyelu Adeyiyinsola' : 'Ola Faustina'}</strong> &bull; Version {activeAsset?.version_label}
+                              Designer: <strong>Verified Studio Designer</strong> &bull; Version {activeAsset?.version_label}
                             </p>
                           </div>
                         </div>
@@ -1849,6 +1726,7 @@ export default function App() {
         onSelectRole={handleRoleChange}
         onUpdateProfiles={handleUpdateProfiles}
         onNavigate={handleNavigate}
+        onOpenUpgrade={() => openPaywall('Upgrade or switch your CanvrLab subscription tier.')}
         onAuthSuccess={(user) => syncAuthenticatedSession(user, false)}
         onLogoutSuccess={handleLogoutComplete}
       />
@@ -1894,6 +1772,8 @@ export default function App() {
           onClose={() => setIsCompareModalOpen(false)}
           project={activeProject}
           theme={theme}
+          planTier={currentPlan}
+          onRequestUpgrade={(reason) => openPaywall(reason)}
         />
       )}
 
@@ -1909,6 +1789,18 @@ export default function App() {
         />
       )}
 
+      {/* Adobe Creative Cloud & Spec Export Modal */}
+      {activeProject && (
+        <AdobeExportModal
+          isOpen={isAdobeExportOpen}
+          onClose={() => setIsAdobeExportOpen(false)}
+          project={activeProject}
+          asset={activeProject.assets.find((a) => a.is_active) || activeProject.assets[0] || null}
+          theme={theme}
+          onExportSuccess={(label) => showToast(`Exported ${label}!`, 'success')}
+        />
+      )}
+
       {/* Escrow Audit Ledger Modal */}
       {auditProject && (
         <EscrowAuditModal
@@ -1916,6 +1808,8 @@ export default function App() {
           onClose={() => setAuditProject(null)}
           project={auditProject}
           theme={theme}
+          canExportCsv={currentPlan !== 'starter'}
+          onRequestUpgrade={(reason) => openPaywall(reason)}
         />
       )}
 
@@ -1933,6 +1827,20 @@ export default function App() {
         isOpen={isHelpModalOpen}
         onClose={() => setIsHelpModalOpen(false)}
         theme={theme}
+      />
+
+      {/* Active Subscription Upgrade & Paywall Modal */}
+      <PaywallModal
+        key={paywallState.key}
+        isOpen={paywallState.open}
+        onClose={() => setPaywallState((prev) => ({ ...prev, open: false }))}
+        currentPlan={currentPlan}
+        reason={paywallState.reason}
+        initialPlan={paywallState.initialPlan}
+        initialCycle={paywallState.initialCycle}
+        userEmail={firebaseUser?.email || currentUser?.email}
+        theme={theme}
+        onConfirmPlan={handleConfirmPlan}
       />
 
     </div>

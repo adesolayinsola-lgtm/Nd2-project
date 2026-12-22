@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Check, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Check, ArrowRight } from 'lucide-react';
 import { Theme } from '../types/theme';
+import { PlanTier, BillingCycle } from '../server/types';
 
 interface PricingPageProps {
   theme: Theme;
-  onSelectPlan?: (planId: string) => void;
+  currentPlan?: PlanTier;
+  onSelectPlan?: (planId: PlanTier, billingCycle: BillingCycle) => void;
   onGoToDashboard: () => void;
   onNewProject: () => void;
   embedded?: boolean;
@@ -12,13 +14,14 @@ interface PricingPageProps {
 
 export const PricingPage: React.FC<PricingPageProps> = ({
   theme,
+  currentPlan = 'starter',
   onSelectPlan,
   onGoToDashboard,
   onNewProject,
   embedded = false,
 }) => {
   const isDark = theme === 'dark';
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
 
   const plans = [
     {
@@ -114,9 +117,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
     },
   ];
 
-  const handleSelect = (planId: string) => {
+  const handleSelect = (planId: PlanTier) => {
     if (onSelectPlan) {
-      onSelectPlan(planId);
+      onSelectPlan(planId, billingCycle);
     } else {
       onNewProject();
     }
@@ -239,17 +242,20 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
                 <div className="pt-8">
                   <button
-                    onClick={() => handleSelect(plan.id)}
-                    className={`w-full py-3.5 rounded-2xl font-heading font-bold text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 ${
-                      plan.highlight
-                        ? 'bg-[#f97316] hover:bg-[#ea580c] text-white shadow-[#f97316]/20'
+                    onClick={() => handleSelect(plan.id as PlanTier)}
+                    disabled={currentPlan === plan.id}
+                    className={`w-full py-3.5 rounded-2xl font-heading font-bold text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 flex items-center justify-center gap-1.5 ${
+                      currentPlan === plan.id
+                        ? 'bg-emerald-600/20 text-emerald-500 border border-emerald-500/40 cursor-default'
+                        : plan.highlight
+                        ? 'bg-[#f97316] hover:bg-[#ea580c] text-white shadow-[#f97316]/20 cursor-pointer'
                         : isDark
-                        ? 'bg-stone-800 hover:bg-stone-700 text-stone-100'
-                        : 'bg-stone-100 hover:bg-stone-200 text-stone-900'
+                        ? 'bg-stone-800 hover:bg-stone-700 text-stone-100 cursor-pointer'
+                        : 'bg-stone-100 hover:bg-stone-200 text-stone-900 cursor-pointer'
                     }`}
                   >
-                    <span>{plan.cta}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>{currentPlan === plan.id ? 'Current Active Plan' : plan.cta}</span>
+                    {currentPlan !== plan.id && <ArrowRight className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               </div>

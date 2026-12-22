@@ -17,12 +17,15 @@ import {
 } from 'lucide-react';
 import { Project } from '../server/types';
 import { Theme } from '../types/theme';
+import { generateEscrowLedgerCSV, triggerFileDownload } from '../utils/adobeExport';
 
 interface EscrowAuditModalProps {
   isOpen: boolean;
   onClose: () => void;
   project: Project;
   theme?: Theme;
+  canExportCsv?: boolean;
+  onRequestUpgrade?: (reason: string) => void;
 }
 
 export const EscrowAuditModal: React.FC<EscrowAuditModalProps> = ({
@@ -30,6 +33,8 @@ export const EscrowAuditModal: React.FC<EscrowAuditModalProps> = ({
   onClose,
   project,
   theme = 'light',
+  canExportCsv = false,
+  onRequestUpgrade,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'all' | 'deposits' | 'releases'>('all');
@@ -133,6 +138,22 @@ export const EscrowAuditModal: React.FC<EscrowAuditModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                if (!canExportCsv && onRequestUpgrade) {
+                  onRequestUpgrade('CSV escrow ledger exports are available on Freelancer Pro and Studio & Agency plans.');
+                  return;
+                }
+                const csv = generateEscrowLedgerCSV(project);
+                triggerFileDownload(csv.content, csv.fileName, 'text/csv;charset=utf-8');
+              }}
+              className="px-3 py-1.5 rounded-md bg-[#f97316] hover:bg-[#ea580c] text-white text-xs font-heading font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Download CSV escrow ledger"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">CSV</span>
+            </button>
+
             <button
               onClick={handlePrintStatement}
               className="px-3 py-1.5 rounded-md bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-heading font-semibold border border-stone-700 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"

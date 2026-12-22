@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Project } from '../server/types';
 import { Theme } from '../types/theme';
-import { api } from '../api/client';
+import { auth } from '../lib/firebase';
+import { firestoreService } from '../services/firestoreService';
 
 interface StatisticsPageProps {
   projects: Project[];
@@ -27,15 +28,15 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
   useEffect(() => {
     let active = true;
     async function loadLiveMetrics() {
-      if (projects.length === 0) {
+      if (projects.length === 0 || !auth.currentUser?.emailVerified) {
         if (active) setLiveMetrics(null);
         return;
       }
       try {
-        const m = await api.getMetrics();
+        const m = await firestoreService.getUserMetrics();
         if (active) setLiveMetrics(m || null);
       } catch (err) {
-        console.warn('Could not load live SQL metrics:', err);
+        console.warn('Could not load live Firestore metrics:', err);
         if (active) setLiveMetrics(null);
       }
     }
@@ -75,27 +76,71 @@ export const StatisticsPage: React.FC<StatisticsPageProps> = ({
     categoryCounts[cat].escrow += p.escrow_amount;
   });
 
-  // Time-Series Revenue Simulation for Charts based on Timeframe
-  const chartData = timeframe === 'week' ? [
-    { label: 'Mon', revenue: Math.round(clearedRevenueNaira * 0.12), jobs: 1, pushpins: 3 },
-    { label: 'Tue', revenue: Math.round(clearedRevenueNaira * 0.18), jobs: 2, pushpins: 5 },
-    { label: 'Wed', revenue: Math.round(clearedRevenueNaira * 0.25), jobs: 2, pushpins: 4 },
-    { label: 'Thu', revenue: Math.round(clearedRevenueNaira * 0.15), jobs: 1, pushpins: 2 },
-    { label: 'Fri', revenue: Math.round(clearedRevenueNaira * 0.20), jobs: 3, pushpins: 6 },
-    { label: 'Sat', revenue: Math.round(clearedRevenueNaira * 0.05), jobs: 0, pushpins: 1 },
-    { label: 'Sun', revenue: Math.round(clearedRevenueNaira * 0.05), jobs: 1, pushpins: 1 },
-  ] : timeframe === 'month' ? [
-    { label: 'Week 1', revenue: Math.round(clearedRevenueNaira * 0.2), jobs: 2, pushpins: 8 },
-    { label: 'Week 2', revenue: Math.round(clearedRevenueNaira * 0.35), jobs: 3, pushpins: 12 },
-    { label: 'Week 3', revenue: Math.round(clearedRevenueNaira * 0.25), jobs: 2, pushpins: 7 },
-    { label: 'Week 4', revenue: Math.round(clearedRevenueNaira * 0.2), jobs: 3, pushpins: 9 },
-  ] : [
-    { label: 'Q1 2025', revenue: Math.round(clearedRevenueNaira * 0.7), jobs: 4, pushpins: 18 },
-    { label: 'Q2 2025', revenue: Math.round(clearedRevenueNaira * 0.85), jobs: 6, pushpins: 24 },
-    { label: 'Q3 2025', revenue: Math.round(clearedRevenueNaira * 0.95), jobs: 7, pushpins: 30 },
-    { label: 'Q4 2025', revenue: Math.round(clearedRevenueNaira * 1.1), jobs: 8, pushpins: 35 },
-    { label: 'Q1 2026', revenue: totalRevenueNaira, jobs: totalProjects, pushpins: totalPushpins },
-  ];
+  // Real time-series aggregation derived from project timestamps and annotations
+  const chartData = (() => {
+    const now = new Date();
+    const projectPins = (p: Project) =>
+      (p.assets || []).reduce((acc, a) => acc + (a.annotations?.length || 0), 0);
+
+    if (timeframe === 'week') {
+      const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const buckets: Array<{ label: string; revenue: number; jobs: number; pushpins: number }> = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(now);
+        d.setDate(now.getDate() - i);
+        const dayStr = d.toISOString().slice(0, 10);
+        const matched = projects.filter((p) => (p.created_at || '').slice(0, 10) === dayStr);
+        buckets.push({
+          label: dayLabels[d.getDay()],
+          revenue: matched.reduce((sum, p) => sum + (Number(p.escrow_amount) || 0), 0),
+          jobs: matched.length,
+          pushpins: matched.reduce((sum, p) => sum + projectPins(p), 0),
+        });
+      }
+      return buckets;
+    }
+
+    if (timeframe === 'month') {
+      const buckets = [0, 1, 2, 3].map((idx) => ({
+        label: `Week ${idx + 1}`,
+        revenue: 0,
+        jobs: 0,
+        pushpins: 0,
+      }));
+      projects.forEach((p) => {
+        const created = new Date(p.created_at || Date.now());
+        const diffDays = Math.floor((now.getTime() - created.getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 0 && diffDays < 28) {
+          const bIdx = Math.max(0, Math.min(3, 3 - Math.floor(diffDays / 7)));
+          buckets[bIdx].revenue += Number(p.escrow_amount) || 0;
+          buckets[bIdx].jobs += 1;
+          buckets[bIdx].pushpins += projectPins(p);
+        }
+      });
+      return buckets;
+    }
+
+    const quarterMap = new Map<string, { label: string; revenue: number; jobs: number; pushpins: number }>();
+    projects.forEach((p) => {
+      const created = new Date(p.created_at || Date.now());
+      const q = Math.floor(created.getMonth() / 3) + 1;
+      const key = `${created.getFullYear()}-Q${q}`;
+      const label = `Q${q} ${created.getFullYear()}`;
+      const existing = quarterMap.get(key) || { label, revenue: 0, jobs: 0, pushpins: 0 };
+      existing.revenue += Number(p.escrow_amount) || 0;
+      existing.jobs += 1;
+      existing.pushpins += projectPins(p);
+      quarterMap.set(key, existing);
+    });
+    if (quarterMap.size === 0) {
+      const currentQ = Math.floor(now.getMonth() / 3) + 1;
+      return [{ label: `Q${currentQ} ${now.getFullYear()}`, revenue: 0, jobs: 0, pushpins: 0 }];
+    }
+    return Array.from(quarterMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-6)
+      .map(([, val]) => val);
+  })();
 
   const maxRevenueInChart = Math.max(...chartData.map(d => d.revenue), 100000);
 

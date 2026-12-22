@@ -16,6 +16,10 @@ export type ResolutionStatus = 'unresolved' | 'in_progress' | 'resolved';
 export type MediaType = 'raster' | 'vector' | 'pdf' | 'video';
 export type Orientation = 'landscape' | 'portrait' | 'square';
 
+export type PlanTier = 'starter' | 'pro' | 'agency';
+export type BillingCycle = 'monthly' | 'annual';
+export type PlanStatus = 'active' | 'trialing' | 'past_due' | 'canceled';
+
 export interface TechnicalMetadata {
   dimensions: { width: number; height: number };
   color_profile: string; // e.g. "Display P3", "sRGB", "CMYK FOGRA51"
@@ -42,6 +46,11 @@ export interface User {
   portfolio_statement?: string;
   portfolio_layout?: 'grid' | 'cards' | 'minimal' | 'featured';
   auth_provider?: 'email' | 'google' | 'guest';
+  plan_tier?: PlanTier;
+  billing_cycle?: BillingCycle;
+  plan_status?: PlanStatus;
+  subscription_ref?: string;
+  plan_updated_at?: string;
   created_at?: string;
   last_login_at?: string;
   password_hash?: string;

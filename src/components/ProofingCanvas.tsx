@@ -31,6 +31,7 @@ import {
   Clock,
   Users,
   UserPlus,
+  Download,
 } from 'lucide-react';
 import { 
   Project, 
@@ -41,7 +42,8 @@ import {
   PinCategory, 
   PinPriority, 
   MarkupType, 
-  ResolutionStatus 
+  ResolutionStatus,
+  PlanTier,
 } from '../server/types';
 import { Theme } from '../types/theme';
 import { PinCommentThread } from './PinCommentThread';
@@ -49,6 +51,7 @@ import { AuthenticPushPin } from './AuthenticPushPin';
 import { CanvasRuler } from './CanvasRuler';
 import { api } from '../api/client';
 import { useDeviceScreen } from '../hooks/useDeviceScreen';
+import { computeAssetSHA256 } from '../utils/adobeExport';
 
 interface ProofingCanvasProps {
   project: Project;
@@ -83,6 +86,9 @@ interface ProofingCanvasProps {
   watermarkPattern?: string;
   onlineUsers?: any[];
   onAddTeamMember?: (projectId: string, memberData: { name: string; email: string; role: string }) => void;
+  planTier?: PlanTier;
+  onOpenAdobeExport?: () => void;
+  onRequestUpgrade?: (reason: string) => void;
 }
 
 export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
@@ -107,10 +113,31 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   watermarkPattern = 'diagonal-grid',
   onlineUsers = [],
   onAddTeamMember,
+  planTier = 'starter',
+  onOpenAdobeExport,
+  onRequestUpgrade,
 }) => {
   const isDark = theme === 'dark';
+  const isProPlan = planTier === 'pro' || planTier === 'agency';
   const activeAsset: Asset | undefined = project.assets?.find((a) => a.is_active) || project.assets?.[0];
   const [imageLoadError, setImageLoadError] = useState(false);
+  const [computedSha256, setComputedSha256] = useState<string>('Calculating...');
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!activeAsset?.preview_url) {
+      setComputedSha256('No active asset');
+      return;
+    }
+    setComputedSha256('Computing SHA-256...');
+    computeAssetSHA256(activeAsset.preview_url).then((hash) => {
+      if (active) setComputedSha256(hash);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeAsset?.preview_url]);
 
   useEffect(() => {
     setImageLoadError(false);
@@ -979,6 +1006,17 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+          {onOpenAdobeExport && (
+            <button
+              onClick={onOpenAdobeExport}
+              className="px-2 sm:px-2.5 py-1.5 rounded-xl border border-[#554c43] bg-[#221d18] text-stone-200 hover:text-white hover:bg-[#2d2722] text-xs font-heading font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+              title="Export to Adobe (JSX, XFDF, SVG, CSV, UXP)"
+            >
+              <Download className="w-3.5 h-3.5 text-[#f97316]" />
+              <span className="hidden lg:inline">Export</span>
+            </button>
+          )}
+
           {onOpenEscrowAudit && (
             <button
               onClick={onOpenEscrowAudit}
@@ -994,7 +1032,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
           <button
             onClick={onOpenApprovalModal}
             disabled={isApproved}
-            className={`px-3 py-1.5 rounded-xl text-white text-xs font-heading font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-white text-xs font-heading font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer shrink-0 ${
               isApproved
                 ? 'bg-emerald-700 opacity-90 cursor-default'
                 : 'bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/40'
@@ -1002,14 +1040,15 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
             title="Approve deliverable"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{isApproved ? 'Approved ✓' : 'Approve'}</span>
+            <span>{isApproved ? 'Approved ✓' : isSmallMobile ? 'OK' : 'Approve'}</span>
           </button>
 
           {/* Client Revision / Share (Icon only for Share to minimize space) */}
           {currentRole === 'client' ? (
             <button
               onClick={onRequestRevisions}
-              className="px-3 py-1.5 rounded-xl border border-rose-900/60 bg-rose-950/60 text-rose-300 hover:bg-rose-900/80 text-xs font-heading font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl border border-rose-900/60 bg-rose-950/60 text-rose-300 hover:bg-rose-900/80 text-xs font-heading font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+              title="Request Changes"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Request Changes</span>
@@ -1018,7 +1057,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
             <button
               onClick={onCopyGuestLink}
               className="w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] text-white shadow-xs cursor-pointer shrink-0"
-              title="Copy guest review link"
+              title="Publish & copy client review link"
             >
               <Share2 className="w-4 h-4" />
             </button>
@@ -1027,7 +1066,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
           {/* Feedback Drawer Toggle */}
           <button
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            className={`p-1.5 px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`p-1.5 px-2 sm:px-2.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
               isSidebarOpen 
                 ? 'bg-[#f97316] text-white border-transparent shadow-xs'
                 : 'bg-[#221d18] border-[#554c43] text-stone-300 hover:text-white'
@@ -1323,20 +1362,59 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                         </div>
 
                         {showWatermark && (
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[10px] font-mono opacity-80">
-                              <span>Opacity</span>
-                              <span>{Math.round(watermarkOpacity * 100)}%</span>
+                          <div className="space-y-3">
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[10px] font-mono opacity-80">
+                                <span>Opacity</span>
+                                <span>{Math.round(watermarkOpacity * 100)}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="0.01"
+                                max="0.40"
+                                step="0.01"
+                                value={watermarkOpacity}
+                                onChange={(e) => setWatermarkOpacity(parseFloat(e.target.value))}
+                                className="w-full accent-amber-500 cursor-pointer h-1.5"
+                              />
                             </div>
-                            <input
-                              type="range"
-                              min="0.01"
-                              max="0.40"
-                              step="0.01"
-                              value={watermarkOpacity}
-                              onChange={(e) => setWatermarkOpacity(parseFloat(e.target.value))}
-                              className="w-full accent-amber-500 cursor-pointer h-1.5"
-                            />
+
+                            <div className="space-y-1.5">
+                              <span className="text-[10px] font-mono uppercase tracking-wider opacity-70 block">Pattern</span>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {([
+                                  { id: 'diagonal-grid', label: 'Diagonal Grid', pro: false },
+                                  { id: 'crosshair-repeater', label: 'Crosshair', pro: true },
+                                  { id: 'center-seal', label: 'Center Seal', pro: true },
+                                  { id: 'micro-dot', label: 'Micro-Dot', pro: true },
+                                ] as const).map((pat) => {
+                                  const locked = pat.pro && !isProPlan;
+                                  return (
+                                    <button
+                                      key={pat.id}
+                                      type="button"
+                                      onClick={() => {
+                                        if (locked && onRequestUpgrade) {
+                                          setIsWatermarkMenuOpen(false);
+                                          onRequestUpgrade('Advanced watermark patterns (Crosshair, Center Seal, Micro-Dot) are available on Freelancer Pro and Studio & Agency plans.');
+                                          return;
+                                        }
+                                        setCurrentWatermarkPattern(pat.id);
+                                      }}
+                                      className={`px-2 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-colors cursor-pointer text-left truncate ${
+                                        currentWatermarkPattern === pat.id
+                                          ? 'border-[#f97316] bg-[#f97316]/15 text-[#f97316]'
+                                          : isDark
+                                          ? 'border-stone-700 text-stone-300 hover:border-stone-500'
+                                          : 'border-stone-300 text-stone-700 hover:border-stone-400'
+                                      }`}
+                                    >
+                                      {pat.label}{locked ? ' · Pro' : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1808,7 +1886,13 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                     src={activeAsset.preview_url}
                     alt={activeAsset.file_name || 'Proof asset'}
                     draggable={false}
-                    onLoad={() => setImageLoadError(false)}
+                    onLoad={(e) => {
+                      setImageLoadError(false);
+                      const el = e.currentTarget;
+                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight });
+                      }
+                    }}
                     onError={() => setImageLoadError(true)}
                     style={{
                       maxHeight: dimensions.canvasMaxHeight,
@@ -2773,52 +2857,84 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
               </button>
             </div>
 
-            {/* Metadata Grid */}
-            <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-              <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
-                <div className="text-[10px] uppercase font-bold text-[#f97316]">Pixel Dimensions</div>
-                <div className="font-bold text-sm mt-0.5">{assetWidth} × {assetHeight} px</div>
-                <div className="text-[10px] opacity-60 mt-0.5">{((assetWidth * assetHeight) / 1000000).toFixed(2)} Megapixels</div>
-              </div>
+            {/* Metadata Grid (Derived from real asset properties & natural dimensions) */}
+            {(() => {
+              const effW = naturalSize?.width || assetWidth;
+              const effH = naturalSize?.height || assetHeight;
+              const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+              const divisor = effW > 0 && effH > 0 ? gcd(effW, effH) : 1;
+              const dpi = Number(activeAsset?.metadata?.dpi) || 72;
+              const dataUrlMime = activeAsset?.preview_url?.startsWith('data:')
+                ? activeAsset.preview_url.slice(5).split(';')[0]
+                : '';
+              const ext = (activeAsset?.file_name || '').split('.').pop()?.toLowerCase() || '';
+              const inferredMime =
+                dataUrlMime ||
+                (ext === 'svg' ? 'image/svg+xml' :
+                 ext === 'png' ? 'image/png' :
+                 ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' :
+                 ext === 'webp' ? 'image/webp' :
+                 ext === 'pdf' ? 'application/pdf' :
+                 activeAsset?.media_type === 'vector' ? 'image/svg+xml' : 'image/png');
+              const isVector = inferredMime.includes('svg') || activeAsset?.media_type === 'vector';
+              const approxKb = activeAsset?.metadata?.file_size_bytes
+                ? `${Math.max(1, Math.round(activeAsset.metadata.file_size_bytes / 1024))} KB`
+                : activeAsset?.metadata?.file_size_formatted || '—';
 
-              <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
-                <div className="text-[10px] uppercase font-bold text-[#f97316]">File Format &amp; MIME</div>
-                <div className="font-bold text-sm mt-0.5">{activeAsset?.metadata?.format || 'Vector SVG'}</div>
-                <div className="text-[10px] opacity-60 mt-0.5">image/svg+xml</div>
-              </div>
+              return (
+                <div className="grid grid-cols-2 gap-3 text-xs font-mono">
+                  <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
+                    <div className="text-[10px] uppercase font-bold text-[#f97316]">Pixel Dimensions</div>
+                    <div className="font-bold text-sm mt-0.5">{effW} × {effH} px</div>
+                    <div className="text-[10px] opacity-60 mt-0.5">{((effW * effH) / 1000000).toFixed(2)} Megapixels</div>
+                  </div>
 
-              <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
-                <div className="text-[10px] uppercase font-bold text-[#f97316]">Print Spec &amp; DPI</div>
-                <div className="font-bold text-sm mt-0.5">300 DPI High-Res</div>
-                <div className="text-[10px] opacity-60 mt-0.5">{(assetWidth / 300).toFixed(1)} × {(assetHeight / 300).toFixed(1)} in</div>
-              </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
+                    <div className="text-[10px] uppercase font-bold text-[#f97316]">File Format &amp; MIME</div>
+                    <div className="font-bold text-sm mt-0.5">{activeAsset?.metadata?.format || ext.toUpperCase() || 'PNG'}</div>
+                    <div className="text-[10px] opacity-60 mt-0.5 truncate">{inferredMime}</div>
+                  </div>
 
-              <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
-                <div className="text-[10px] uppercase font-bold text-[#f97316]">Color Profile</div>
-                <div className="font-bold text-sm mt-0.5">sRGB / CMYK Spec</div>
-                <div className="text-[10px] opacity-60 mt-0.5">IEC61966-2.1 Certified</div>
-              </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
+                    <div className="text-[10px] uppercase font-bold text-[#f97316]">Print Spec &amp; DPI</div>
+                    <div className="font-bold text-sm mt-0.5">{dpi} DPI</div>
+                    <div className="text-[10px] opacity-60 mt-0.5">{(effW / dpi).toFixed(1)} × {(effH / dpi).toFixed(1)} in</div>
+                  </div>
 
-              <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
-                <div className="text-[10px] uppercase font-bold text-[#f97316]">Aspect Ratio</div>
-                <div className="font-bold text-sm mt-0.5">{assetWidth === assetHeight ? '1:1 Square' : '16:9 Widescreen'}</div>
-                <div className="text-[10px] opacity-60 mt-0.5">Optimized Viewport</div>
-              </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
+                    <div className="text-[10px] uppercase font-bold text-[#f97316]">Color Profile</div>
+                    <div className="font-bold text-sm mt-0.5">{activeAsset?.metadata?.color_profile || 'sRGB'}</div>
+                    <div className="text-[10px] opacity-60 mt-0.5">Size: {approxKb}</div>
+                  </div>
 
-              <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
-                <div className="text-[10px] uppercase font-bold text-[#f97316]">Vector Geometry</div>
-                <div className="font-bold text-sm mt-0.5">100% Lossless Paths</div>
-                <div className="text-[10px] opacity-60 mt-0.5">Scalable to Any Resolution</div>
-              </div>
-            </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
+                    <div className="text-[10px] uppercase font-bold text-[#f97316]">Aspect Ratio</div>
+                    <div className="font-bold text-sm mt-0.5">
+                      {Math.round(effW / divisor)}:{Math.round(effH / divisor)}
+                    </div>
+                    <div className="text-[10px] opacity-60 mt-0.5">
+                      {effW === effH ? 'Square' : effW > effH ? 'Landscape' : 'Portrait'}
+                    </div>
+                  </div>
 
-            {/* Checksum & Vault Hash */}
+                  <div className={`p-3 rounded-xl border ${isDark ? 'bg-[#1c150e] border-stone-800' : 'bg-stone-50 border-stone-200'}`}>
+                    <div className="text-[10px] uppercase font-bold text-[#f97316]">Asset Rendering</div>
+                    <div className="font-bold text-sm mt-0.5">{isVector ? 'Vector Paths' : 'Raster Pixels'}</div>
+                    <div className="text-[10px] opacity-60 mt-0.5">
+                      {isVector ? 'Resolution-Independent' : `${activeAsset?.version_label || 'v1.0'} Stored`}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Live Computed Checksum & Vault Hash */}
             <div className={`p-3.5 rounded-xl border space-y-1 text-xs font-mono ${
               isDark ? 'bg-[#100c08] border-stone-800' : 'bg-stone-100 border-stone-200'
             }`}>
-              <div className="text-[10px] uppercase font-bold opacity-75">SHA-256 Vault Verification Hash</div>
-              <div className="text-[10px] text-amber-500 font-bold break-all">
-                e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+              <div className="text-[10px] uppercase font-bold opacity-75">SHA-256 Live Asset Verification Digest</div>
+              <div className="text-[10px] text-amber-500 font-bold break-all select-all">
+                {computedSha256}
               </div>
             </div>
 

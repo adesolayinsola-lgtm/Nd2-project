@@ -186,7 +186,7 @@ export const ClientApprovalModal: React.FC<ClientApprovalModalProps> = ({
 
             <div className="flex justify-between items-center opacity-85">
               <span className="font-medium">Beneficiary Designer:</span>
-              <span className="font-bold">{project.designer_id === 'usr_designer_1' ? 'Otuyelu Adeyiyinsola' : 'Ola Faustina'} (Design Studio)</span>
+              <span className="font-bold">Verified Studio Designer</span>
             </div>
             <div className="flex justify-between items-center opacity-85">
               <span className="font-medium">Production Deliverable:</span>
@@ -261,7 +261,7 @@ export const ClientApprovalModal: React.FC<ClientApprovalModalProps> = ({
                 className="mt-0.5 rounded accent-[#f97316]"
               />
               <span className="opacity-85 leading-relaxed text-[11px] font-medium">
-                I verify that I have thoroughly proofed all visual assets, vector coordinates, and clearspace specs, and authorize the simulated escrow release of <strong>{formattedAmount}</strong> to the designer.
+                I verify that I have thoroughly proofed all visual assets, vector coordinates, and clearspace specs, and authorize the milestone escrow release of <strong>{formattedAmount}</strong> to the designer.
               </span>
             </label>
           </div>

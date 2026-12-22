@@ -8,6 +8,8 @@
 
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FirebaseProvider } from './contexts/FirebaseProvider';
 import './index.css';
 
 // Subtle engineering startup mark in development mode
@@ -15,4 +17,10 @@ if (import.meta.env.DEV || (typeof process !== 'undefined' && process.env?.NODE_
   console.info('⚡ Built by Sholar | Lagos, NG');
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <FirebaseProvider>
+      <App />
+    </FirebaseProvider>
+  </ErrorBoundary>
+);

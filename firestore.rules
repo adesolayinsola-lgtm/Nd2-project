@@ -1,0 +1,580 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 200 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isOptionalStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNum(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isProjectOwner(projectId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.designerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (No existing() or diff() inside helpers)
+    // -------------------------------------------------------------------------
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'authProvider', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'email', 'role', 'company', 'avatarUrl', 'bio',
+          'headline', 'portfolioStatement', 'portfolioLayout',
+          'portfolioProjectIds', 'authProvider',
+          'planTier', 'billingCycle', 'planStatus', 'subscriptionRef', 'planUpdatedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == userId &&
+        isNonEmptyStr(data.name, 120) &&
+        isValidEmail(data.email) &&
+        data.role in ['designer', 'client'] &&
+        data.authProvider in ['google', 'email'] &&
+        isOptionalStr(data, 'company', 160) &&
+        isOptionalStr(data, 'avatarUrl', 2000) &&
+        isOptionalStr(data, 'bio', 1000) &&
+        isOptionalStr(data, 'headline', 200) &&
+        isOptionalStr(data, 'portfolioStatement', 1000) &&
+        (!('portfolioLayout' in data) || data.portfolioLayout in ['grid', 'cards', 'minimal', 'featured']) &&
+        (!('portfolioProjectIds' in data) || (
+          data.portfolioProjectIds is list &&
+          data.portfolioProjectIds.size() <= 50 &&
+          (data.portfolioProjectIds.size() == 0 || data.portfolioProjectIds[0] is string)
+        )) &&
+        (!('planTier' in data) || data.planTier in ['starter', 'pro', 'agency']) &&
+        (!('billingCycle' in data) || data.billingCycle in ['monthly', 'annual']) &&
+        (!('planStatus' in data) || data.planStatus in ['active', 'trialing', 'past_due', 'canceled']) &&
+        isOptionalStr(data, 'subscriptionRef', 128) &&
+        (!('planUpdatedAt' in data) || data.planUpdatedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'designerId', 'title', 'category', 'clientName', 'clientEmail',
+          'approvalStage', 'escrowAmount', 'escrowStatus', 'guestToken',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'designerId', 'title', 'category', 'clientName', 'clientEmail',
+          'clientCompany', 'clientPhone', 'clientWhatsapp', 'approvalStage',
+          'escrowAmount', 'escrowStatus', 'guestToken', 'deadline', 'brief',
+          'escrowTxHash', 'assetCount', 'pinCount', 'resolvedPinCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == projectId &&
+        isValidId(data.designerId) &&
+        data.designerId == request.auth.uid &&
+        isNonEmptyStr(data.title, 200) &&
+        isNonEmptyStr(data.category, 100) &&
+        isNonEmptyStr(data.clientName, 120) &&
+        isValidEmail(data.clientEmail) &&
+        isOptionalStr(data, 'clientCompany', 160) &&
+        isOptionalStr(data, 'clientPhone', 40) &&
+        isOptionalStr(data, 'clientWhatsapp', 40) &&
+        data.approvalStage in ['internal_review', 'awaiting_client_review', 'changes_requested', 'approved'] &&
+        data.escrowAmount is number && data.escrowAmount >= 0 && data.escrowAmount <= 1000000000 &&
+        data.escrowStatus in ['pending', 'funded', 'released', 'disputed'] &&
+        isValidId(data.guestToken) && data.guestToken.size() >= 8 &&
+        isOptionalStr(data, 'deadline', 64) &&
+        isOptionalStr(data, 'brief', 3000) &&
+        isOptionalStr(data, 'escrowTxHash', 128) &&
+        isOptionalNum(data, 'assetCount', 0, 500) &&
+        isOptionalNum(data, 'pinCount', 0, 5000) &&
+        isOptionalNum(data, 'resolvedPinCount', 0, 5000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAsset(data, projectId, assetId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'designerId', 'fileName', 'mediaType',
+          'previewUrl', 'masterVaultKey', 'versionNumber', 'versionLabel',
+          'isActive', 'metadata', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'designerId', 'fileName', 'mediaType',
+          'previewUrl', 'masterVaultKey', 'versionNumber', 'versionLabel',
+          'isActive', 'changelog', 'metadata', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == assetId &&
+        isValidId(data.projectId) &&
+        data.projectId == projectId &&
+        isValidId(data.designerId) &&
+        data.designerId == request.auth.uid &&
+        isNonEmptyStr(data.fileName, 240) &&
+        data.mediaType in ['raster', 'vector', 'pdf', 'video'] &&
+        isNonEmptyStr(data.previewUrl, 750000) &&
+        isNonEmptyStr(data.masterVaultKey, 256) &&
+        data.versionNumber is number && data.versionNumber >= 0 && data.versionNumber <= 9999 &&
+        isNonEmptyStr(data.versionLabel, 24) &&
+        data.isActive is bool &&
+        isOptionalStr(data, 'changelog', 1000) &&
+        data.metadata is map &&
+        data.metadata.size() <= 20 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnotation(data, projectId, annotationId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'assetId', 'designerId', 'pinNumber', 'markupType',
+          'coordX', 'coordY', 'category', 'priority', 'resolutionStatus',
+          'isResolved', 'createdBy', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'assetId', 'designerId', 'pinNumber', 'markupType',
+          'coordX', 'coordY', 'boxWidth', 'boxHeight', 'freehandPath',
+          'category', 'priority', 'resolutionStatus', 'isResolved',
+          'createdBy', 'createdByUid', 'resolvedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == annotationId &&
+        isValidId(data.projectId) &&
+        data.projectId == projectId &&
+        isValidId(data.assetId) &&
+        isValidId(data.designerId) &&
+        data.designerId == request.auth.uid &&
+        data.pinNumber is number && data.pinNumber >= 1 && data.pinNumber <= 5000 &&
+        data.markupType in ['pin', 'box', 'freehand'] &&
+        data.coordX is number && data.coordX >= 0 && data.coordX <= 100 &&
+        data.coordY is number && data.coordY >= 0 && data.coordY <= 100 &&
+        isOptionalNum(data, 'boxWidth', 0, 100) &&
+        isOptionalNum(data, 'boxHeight', 0, 100) &&
+        isOptionalStr(data, 'freehandPath', 10000) &&
+        data.category in ['visual', 'copy', 'layout', 'color', 'general'] &&
+        data.priority in ['low', 'medium', 'urgent'] &&
+        data.resolutionStatus in ['unresolved', 'in_progress', 'resolved'] &&
+        data.isResolved is bool &&
+        isNonEmptyStr(data.createdBy, 120) &&
+        isValidId(data.createdByUid) &&
+        data.createdByUid == request.auth.uid &&
+        isOptionalStr(data, 'resolvedBy', 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data, projectId, commentId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'annotationId', 'designerId',
+          'authorName', 'authorUid', 'isClient', 'message', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'annotationId', 'designerId',
+          'authorName', 'authorUid', 'isClient', 'message', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == commentId &&
+        isValidId(data.projectId) &&
+        data.projectId == projectId &&
+        isValidId(data.annotationId) &&
+        isValidId(data.designerId) &&
+        data.designerId == request.auth.uid &&
+        isNonEmptyStr(data.authorName, 120) &&
+        isValidId(data.authorUid) &&
+        data.authorUid == request.auth.uid &&
+        data.isClient is bool &&
+        isNonEmptyStr(data.message, 2000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTransaction(data, projectId, transactionId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'designerId', 'amount', 'currency',
+          'status', 'txHash', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'designerId', 'amount', 'currency',
+          'status', 'txHash', 'signature', 'clientName', 'notes', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == transactionId &&
+        isValidId(data.projectId) &&
+        data.projectId == projectId &&
+        isValidId(data.designerId) &&
+        data.designerId == request.auth.uid &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+        data.currency in ['NGN', 'USD'] &&
+        data.status in ['pending', 'funded', 'released'] &&
+        isNonEmptyStr(data.txHash, 128) &&
+        isOptionalStr(data, 'signature', 200) &&
+        isOptionalStr(data, 'clientName', 120) &&
+        isOptionalStr(data, 'notes', 1000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'actorName', 'role', 'eventType', 'description', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'actorName', 'role', 'eventType', 'description', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isValidId(data.userId) &&
+        data.userId == request.auth.uid &&
+        isNonEmptyStr(data.actorName, 120) &&
+        data.role in ['designer', 'client'] &&
+        isNonEmptyStr(data.eventType, 80) &&
+        isNonEmptyStr(data.description, 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSharedReview(data, guestToken) {
+      return data.keys().hasAll([
+          'guestToken', 'projectId', 'designerId', 'title', 'category',
+          'clientName', 'approvalStage', 'escrowAmount', 'escrowStatus',
+          'assetIds', 'guestFeedback', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'guestToken', 'projectId', 'designerId', 'designerName', 'title',
+          'category', 'clientName', 'clientCompany', 'approvalStage',
+          'escrowAmount', 'escrowStatus', 'escrowTxHash', 'deadline', 'brief',
+          'assetIds', 'guestFeedback', 'clientSignature', 'clientNotes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.guestToken) &&
+        data.guestToken.size() >= 16 &&
+        data.guestToken == guestToken &&
+        isValidId(data.projectId) &&
+        isValidId(data.designerId) &&
+        isOptionalStr(data, 'designerName', 120) &&
+        isNonEmptyStr(data.title, 200) &&
+        isNonEmptyStr(data.category, 100) &&
+        isNonEmptyStr(data.clientName, 120) &&
+        isOptionalStr(data, 'clientCompany', 160) &&
+        data.approvalStage in ['internal_review', 'awaiting_client_review', 'changes_requested', 'approved'] &&
+        data.escrowAmount is number && data.escrowAmount >= 0 && data.escrowAmount <= 1000000000 &&
+        data.escrowStatus in ['pending', 'funded', 'released', 'disputed'] &&
+        isOptionalStr(data, 'escrowTxHash', 128) &&
+        isOptionalStr(data, 'deadline', 64) &&
+        isOptionalStr(data, 'brief', 3000) &&
+        data.assetIds is list && data.assetIds.size() <= 25 &&
+        (data.assetIds.size() == 0 || data.assetIds[0] is string) &&
+        data.guestFeedback is list && data.guestFeedback.size() <= 100 &&
+        (data.guestFeedback.size() == 0 || data.guestFeedback[0] is map) &&
+        isOptionalStr(data, 'clientSignature', 200) &&
+        isOptionalStr(data, 'clientNotes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSharedReviewAsset(data, guestToken, assetId) {
+      return data.keys().hasAll([
+          'id', 'guestToken', 'projectId', 'designerId', 'fileName',
+          'mediaType', 'previewUrl', 'versionNumber', 'versionLabel',
+          'isActive', 'metadata', 'annotations', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'guestToken', 'projectId', 'designerId', 'fileName',
+          'mediaType', 'previewUrl', 'versionNumber', 'versionLabel',
+          'isActive', 'changelog', 'metadata', 'annotations', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == assetId &&
+        isValidId(data.guestToken) &&
+        data.guestToken.size() >= 16 &&
+        data.guestToken == guestToken &&
+        isValidId(data.projectId) &&
+        isValidId(data.designerId) &&
+        data.designerId == request.auth.uid &&
+        isNonEmptyStr(data.fileName, 240) &&
+        data.mediaType in ['raster', 'vector', 'pdf', 'video'] &&
+        isNonEmptyStr(data.previewUrl, 750000) &&
+        data.versionNumber is number && data.versionNumber >= 0 && data.versionNumber <= 9999 &&
+        isNonEmptyStr(data.versionLabel, 24) &&
+        data.isActive is bool &&
+        isOptionalStr(data, 'changelog', 1000) &&
+        data.metadata is map && data.metadata.size() <= 20 &&
+        data.annotations is list && data.annotations.size() <= 200 &&
+        (data.annotations.size() == 0 || data.annotations[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — PII Isolated Strictly to Owner
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().authProvider == existing().authProvider &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'company', 'avatarUrl', 'bio', 'headline',
+          'portfolioStatement', 'portfolioLayout', 'portfolioProjectIds',
+          'planTier', 'billingCycle', 'planStatus', 'subscriptionRef', 'planUpdatedAt',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /projects/{projectId} — Master Gate Root Collection
+    // -------------------------------------------------------------------------
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && existing().designerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().designerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(projectId) &&
+        existing().designerId == request.auth.uid &&
+        isValidProject(incoming(), projectId) &&
+        incoming().id == existing().id &&
+        incoming().designerId == existing().designerId &&
+        incoming().guestToken == existing().guestToken &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update Project / Client Metadata
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'clientName', 'clientEmail', 'clientCompany',
+            'clientPhone', 'clientWhatsapp', 'deadline', 'brief', 'updatedAt'
+          ]) ||
+          // Action: Update Review / Escrow State (locked once approved & released)
+          (
+            !(existing().approvalStage == 'approved' && existing().escrowStatus == 'released') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'approvalStage', 'escrowStatus', 'escrowAmount', 'escrowTxHash',
+              'clientName', 'clientCompany', 'updatedAt'
+            ])
+          ) ||
+          // Action: Update Aggregate Counters
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'assetCount', 'pinCount', 'resolvedPinCount', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(projectId) && existing().designerId == request.auth.uid;
+
+      // /projects/{projectId}/assets/{assetId}
+      match /assets/{assetId} {
+        allow get: if isValidId(projectId) && isValidId(assetId) && isSignedIn() && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+        allow list: if isSignedIn() && existing().designerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(assetId) &&
+          isValidAsset(incoming(), projectId, assetId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProjectOwner(projectId);
+        allow update: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(assetId) &&
+          existing().designerId == request.auth.uid &&
+          isValidAsset(incoming(), projectId, assetId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().designerId == existing().designerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'changelog', 'updatedAt']) &&
+          isProjectOwner(projectId);
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(assetId) && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+      }
+
+      // /projects/{projectId}/annotations/{annotationId}
+      match /annotations/{annotationId} {
+        allow get: if isValidId(projectId) && isValidId(annotationId) && isSignedIn() && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+        allow list: if isSignedIn() && existing().designerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(annotationId) &&
+          isValidAnnotation(incoming(), projectId, annotationId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isProjectOwner(projectId);
+        allow update: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(annotationId) &&
+          existing().designerId == request.auth.uid &&
+          isValidAnnotation(incoming(), projectId, annotationId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().assetId == existing().assetId &&
+          incoming().designerId == existing().designerId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Status transition
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'resolutionStatus', 'isResolved', 'resolvedBy', 'updatedAt'
+            ]) ||
+            // Action: Edit pin details or renumber
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pinNumber', 'coordX', 'coordY', 'category', 'priority', 'updatedAt'
+            ])
+          ) &&
+          isProjectOwner(projectId);
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(annotationId) && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+      }
+
+      // /projects/{projectId}/comments/{commentId}
+      match /comments/{commentId} {
+        allow get: if isValidId(projectId) && isValidId(commentId) && isSignedIn() && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+        allow list: if isSignedIn() && existing().designerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(commentId) &&
+          isValidComment(incoming(), projectId, commentId) &&
+          incoming().createdAt == request.time &&
+          isProjectOwner(projectId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(commentId) && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+      }
+
+      // /projects/{projectId}/transactions/{transactionId} — Immutable Escrow Ledger
+      match /transactions/{transactionId} {
+        allow get: if isValidId(projectId) && isValidId(transactionId) && isSignedIn() && existing().designerId == request.auth.uid && isProjectOwner(projectId);
+        allow list: if isSignedIn() && existing().designerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(transactionId) &&
+          isValidTransaction(incoming(), projectId, transactionId) &&
+          incoming().createdAt == request.time &&
+          isProjectOwner(projectId);
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /auditLogs/{logId} — Immutable User-Scoped Audit Trail
+    // -------------------------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming(), logId) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /sharedReviews/{guestToken} — Capability-Token Client Review Portal
+    // Zero-list (direct get only with >=16-char unguessable token)
+    // -------------------------------------------------------------------------
+    match /sharedReviews/{guestToken} {
+      allow get: if isValidId(guestToken) && guestToken.size() >= 16;
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(guestToken) &&
+        guestToken.size() >= 16 &&
+        isValidSharedReview(incoming(), guestToken) &&
+        incoming().designerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(guestToken) &&
+        guestToken.size() >= 16 &&
+        isValidSharedReview(incoming(), guestToken) &&
+        incoming().guestToken == existing().guestToken &&
+        incoming().projectId == existing().projectId &&
+        incoming().designerId == existing().designerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Designer owner sync update
+          (isVerifiedUser() && existing().designerId == request.auth.uid) ||
+          // Zero-login guest reviewer: feedback pins, revision request, or approval sign-off
+          (
+            !(existing().approvalStage == 'approved' && existing().escrowStatus == 'released') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'approvalStage', 'escrowStatus', 'guestFeedback',
+              'clientSignature', 'clientNotes', 'clientCompany', 'clientName', 'updatedAt'
+            ]) &&
+            incoming().guestFeedback.size() >= existing().guestFeedback.size() &&
+            incoming().approvalStage in ['awaiting_client_review', 'changes_requested', 'approved'] &&
+            (
+              (incoming().escrowStatus == existing().escrowStatus) ||
+              (incoming().approvalStage == 'approved' && incoming().escrowStatus == 'released' && incoming().clientSignature is string && incoming().clientSignature.size() >= 2)
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() &&
+        isValidId(guestToken) &&
+        existing().designerId == request.auth.uid;
+
+      // /sharedReviews/{guestToken}/assets/{assetId} — Direct-get deliverable snapshots
+      match /assets/{assetId} {
+        allow get: if isValidId(guestToken) && guestToken.size() >= 16 && isValidId(assetId);
+        allow list: if false;
+        allow create, update: if isVerifiedUser() &&
+          isValidId(guestToken) &&
+          guestToken.size() >= 16 &&
+          isValidId(assetId) &&
+          isValidSharedReviewAsset(incoming(), guestToken, assetId) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() &&
+          isValidId(guestToken) &&
+          isValidId(assetId) &&
+          existing().designerId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -53,7 +53,7 @@ export const ConversionBanner: React.FC<ConversionBannerProps> = ({
       <div className="flex flex-wrap items-center justify-center gap-6 text-xs font-mono text-stone-400 pt-4">
         <span>No card required to open a workspace</span>
         <span>&bull;</span>
-        <span>NGN Escrow Sandbox Included</span>
+        <span>NGN Milestone Escrow Ready</span>
         <span>&bull;</span>
         <span>HMAC Token Guest Reviews</span>
       </div>

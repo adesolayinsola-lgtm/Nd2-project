@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Project, Asset } from '../server/types';
+import { Project, Asset, PlanTier } from '../server/types';
 import { Theme } from '../types/theme';
 
 interface VersionCompareModalProps {
@@ -7,6 +7,8 @@ interface VersionCompareModalProps {
   onClose: () => void;
   project: Project;
   theme?: Theme;
+  planTier?: PlanTier;
+  onRequestUpgrade?: (reason: string) => void;
 }
 
 export const VersionCompareModal: React.FC<VersionCompareModalProps> = ({
@@ -14,8 +16,11 @@ export const VersionCompareModal: React.FC<VersionCompareModalProps> = ({
   onClose,
   project,
   theme = 'light',
+  planTier = 'starter',
+  onRequestUpgrade,
 }) => {
-  const [compareMode, setCompareMode] = useState<'slider' | 'opacity' | 'side-by-side'>('opacity');
+  const canUseOpacity = planTier === 'pro' || planTier === 'agency';
+  const [compareMode, setCompareMode] = useState<'slider' | 'opacity' | 'side-by-side'>(canUseOpacity ? 'opacity' : 'slider');
   const [sliderPosition, setSliderPosition] = useState<number>(50); // percentage for split wipe
   const [opacityValue, setOpacityValue] = useState<number>(50); // 0 to 100% for opacity overlay fade
   const assets = project.assets || [];
@@ -65,38 +70,44 @@ export const VersionCompareModal: React.FC<VersionCompareModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Top Bar - Gray-Brown Header */}
-        <div className="p-4 bg-[#3e3832] text-[#f7f5f2] border-b border-[#2d2722] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="px-2.5 py-1 rounded-xl bg-[#f97316] text-white flex items-center justify-center font-mono font-bold text-xs shadow-sm">
+        <div className="p-3.5 sm:p-4 bg-[#3e3832] text-[#f7f5f2] border-b border-[#2d2722] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="px-2.5 py-1 rounded-xl bg-[#f97316] text-white flex items-center justify-center font-mono font-bold text-xs shadow-sm shrink-0">
               DIFF
             </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-heading font-black flex items-center gap-2 text-white">
-                <span>Multi-Mode Visual Version Comparison</span>
-                <span className="text-xs px-2 py-0.5 rounded-lg border border-white/20 bg-black/25 text-amber-300 font-mono">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-heading font-black flex items-center gap-2 text-white truncate">
+                <span className="truncate">Visual Version Comparison</span>
+                <span className="hidden sm:inline text-xs px-2 py-0.5 rounded-lg border border-white/20 bg-black/25 text-amber-300 font-mono truncate max-w-[180px]">
                   {project.title}
                 </span>
               </h2>
-              <p className="text-xs mt-0.5 font-medium text-[#d6cec5]">
+              <p className="text-[11px] mt-0.5 font-medium text-[#d6cec5] hidden sm:block">
                 Inspect micro-changes between linear revisions using opacity blending or split swipe.
               </p>
             </div>
           </div>
 
           {/* Controls */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
             {/* Mode Toggle */}
             <div className="flex items-center p-1 rounded-xl border border-stone-600 bg-[#312b25] text-xs">
               <button
-                onClick={() => setCompareMode('opacity')}
-                className={`px-3 py-1 rounded-lg font-heading font-bold transition-colors ${
+                onClick={() => {
+                  if (!canUseOpacity && onRequestUpgrade) {
+                    onRequestUpgrade('Opacity fade diffing is included with Freelancer Pro and Studio & Agency plans.');
+                    return;
+                  }
+                  setCompareMode('opacity');
+                }}
+                className={`px-2.5 sm:px-3 py-1 rounded-lg font-heading font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   compareMode === 'opacity' 
                     ? 'bg-[#f97316] text-white shadow-xs' 
                     : 'text-[#d6cec5] hover:text-white'
                 }`}
-                title="Fade opacity between prior draft and revised draft"
+                title={canUseOpacity ? 'Fade opacity between prior draft and revised draft' : 'Pro feature — Upgrade to unlock Opacity Fade'}
               >
-                Opacity Fade
+                Opacity {!canUseOpacity ? '· Pro' : 'Fade'}
               </button>
 
               <button

@@ -1,0 +1,249 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private authenticated user profile and portfolio configuration (PII isolated to owner).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["designer", "client"] },
+        "company": { "type": "string", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 2000 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "headline": { "type": "string", "maxLength": 200 },
+        "portfolioStatement": { "type": "string", "maxLength": 1000 },
+        "portfolioLayout": { "type": "string", "enum": ["grid", "cards", "minimal", "featured"] },
+        "portfolioProjectIds": { "type": "array", "description": "Bounded list of up to 50 featured project IDs." },
+        "authProvider": { "type": "string", "enum": ["google", "email"] },
+        "planTier": { "type": "string", "enum": ["starter", "pro", "agency"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "planStatus": { "type": "string", "enum": ["active", "trialing", "past_due", "canceled"] },
+        "subscriptionRef": { "type": "string", "maxLength": 128 },
+        "planUpdatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "role", "authProvider", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Client proofing workspace and milestone escrow contract owned by a designer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "clientCompany": { "type": "string", "maxLength": 160 },
+        "clientPhone": { "type": "string", "maxLength": 40 },
+        "clientWhatsapp": { "type": "string", "maxLength": 40 },
+        "approvalStage": { "type": "string", "enum": ["internal_review", "awaiting_client_review", "changes_requested", "approved"] },
+        "escrowAmount": { "type": "number" },
+        "escrowStatus": { "type": "string", "enum": ["pending", "funded", "released", "disputed"] },
+        "guestToken": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deadline": { "type": "string", "maxLength": 64 },
+        "brief": { "type": "string", "maxLength": 3000 },
+        "escrowTxHash": { "type": "string", "maxLength": 128 },
+        "assetCount": { "type": "number" },
+        "pinCount": { "type": "number" },
+        "resolvedPinCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "designerId", "title", "category", "clientName", "clientEmail", "approvalStage", "escrowAmount", "escrowStatus", "guestToken", "createdAt", "updatedAt"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Versioned deliverable asset belonging to a project.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "mediaType": { "type": "string", "enum": ["raster", "vector", "pdf", "video"] },
+        "previewUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "masterVaultKey": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "versionNumber": { "type": "number" },
+        "versionLabel": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "isActive": { "type": "boolean" },
+        "changelog": { "type": "string", "maxLength": 1000 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "designerId", "fileName", "mediaType", "previewUrl", "masterVaultKey", "versionNumber", "versionLabel", "isActive", "metadata", "createdAt", "updatedAt"]
+    },
+    "Annotation": {
+      "title": "Annotation",
+      "description": "Spatial pushpin, bounding box, or freehand markup annotation on an asset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pinNumber": { "type": "number" },
+        "markupType": { "type": "string", "enum": ["pin", "box", "freehand"] },
+        "coordX": { "type": "number" },
+        "coordY": { "type": "number" },
+        "boxWidth": { "type": "number" },
+        "boxHeight": { "type": "number" },
+        "freehandPath": { "type": "string", "maxLength": 10000 },
+        "category": { "type": "string", "enum": ["visual", "copy", "layout", "color", "general"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "urgent"] },
+        "resolutionStatus": { "type": "string", "enum": ["unresolved", "in_progress", "resolved"] },
+        "isResolved": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resolvedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "assetId", "designerId", "pinNumber", "markupType", "coordX", "coordY", "category", "priority", "resolutionStatus", "isResolved", "createdBy", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Threaded reply attached to a spatial annotation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "annotationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isClient": { "type": "boolean" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "annotationId", "designerId", "authorName", "authorUid", "isClient", "message", "createdAt"]
+    },
+    "EscrowTransaction": {
+      "title": "EscrowTransaction",
+      "description": "Immutable milestone escrow ledger entry belonging to a project.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["NGN", "USD"] },
+        "status": { "type": "string", "enum": ["pending", "funded", "released"] },
+        "txHash": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "signature": { "type": "string", "maxLength": 200 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "designerId", "amount", "currency", "status", "txHash", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable user-scoped activity audit event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["designer", "client"] },
+        "eventType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "actorName", "role", "eventType", "description", "createdAt"]
+    },
+    "SharedReview": {
+      "title": "SharedReview",
+      "description": "Capability-token-protected client review summary for zero-login proofing links (no list, unguessable >=16-char token).",
+      "type": "object",
+      "properties": {
+        "guestToken": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientCompany": { "type": "string", "maxLength": 160 },
+        "approvalStage": { "type": "string", "enum": ["internal_review", "awaiting_client_review", "changes_requested", "approved"] },
+        "escrowAmount": { "type": "number" },
+        "escrowStatus": { "type": "string", "enum": ["pending", "funded", "released", "disputed"] },
+        "escrowTxHash": { "type": "string", "maxLength": 128 },
+        "deadline": { "type": "string", "maxLength": 64 },
+        "brief": { "type": "string", "maxLength": 3000 },
+        "assetIds": { "type": "array", "description": "Bounded list of up to 25 shared asset IDs fetched by direct get." },
+        "guestFeedback": { "type": "array", "description": "Bounded list of up to 100 client feedback pins and comment entries." },
+        "clientSignature": { "type": "string", "maxLength": 200 },
+        "clientNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["guestToken", "projectId", "designerId", "title", "category", "clientName", "approvalStage", "escrowAmount", "escrowStatus", "assetIds", "guestFeedback", "createdAt", "updatedAt"]
+    },
+    "SharedReviewAsset": {
+      "title": "SharedReviewAsset",
+      "description": "Read-only deliverable asset snapshot fetched directly by ID via a valid shared review token.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestToken": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "mediaType": { "type": "string", "enum": ["raster", "vector", "pdf", "video"] },
+        "previewUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "versionNumber": { "type": "number" },
+        "versionLabel": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "isActive": { "type": "boolean" },
+        "changelog": { "type": "string", "maxLength": 1000 },
+        "metadata": { "type": "object" },
+        "annotations": { "type": "array", "description": "Snapshot of up to 200 annotations on this asset version." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "guestToken", "projectId", "designerId", "fileName", "mediaType", "previewUrl", "versionNumber", "versionLabel", "isActive", "metadata", "annotations", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Owner-only user profile document isolating PII (email) and portfolio/subscription settings."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "User-owned design proofing projects and escrow contracts."
+    },
+    "/projects/{projectId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Versioned deliverable assets for a project."
+    },
+    "/projects/{projectId}/annotations/{annotationId}": {
+      "schema": { "$ref": "#/entities/Annotation" },
+      "description": "Spatial pushpin, box, and freehand annotations for a project's assets."
+    },
+    "/projects/{projectId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Threaded revision comments linked to annotations inside a project."
+    },
+    "/projects/{projectId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/EscrowTransaction" },
+      "description": "Immutable milestone escrow transaction records for a project."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable user-scoped forensic activity log entries."
+    },
+    "/sharedReviews/{guestToken}": {
+      "schema": { "$ref": "#/entities/SharedReview" },
+      "description": "Unguessable capability-token review document enabling zero-login client proofing and approval."
+    },
+    "/sharedReviews/{guestToken}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/SharedReviewAsset" },
+      "description": "Direct-get deliverable snapshots linked from a shared review token."
+    }
+  }
+}

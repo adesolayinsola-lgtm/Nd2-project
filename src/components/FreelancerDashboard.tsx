@@ -99,12 +99,8 @@ interface FreelancerDashboardProps {
   onCopyGuestLink: (project: Project) => void;
   onViewEscrowLedger: (project: Project) => void;
   theme: Theme;
-  onLoadGoogleDemo?: () => void;
   onlineUsers?: OnlineUser[];
   liveActivityFeed?: DashboardActivityEvent[];
-  onSimulateClientOnline?: () => void;
-  onSimulateClientReview?: (projectId?: string) => void;
-  onSimulatePushPin?: (projectId?: string) => void;
 }
 
 export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
@@ -116,12 +112,8 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
   onCopyGuestLink,
   onViewEscrowLedger,
   theme,
-  onLoadGoogleDemo,
   onlineUsers = [],
   liveActivityFeed = [],
-  onSimulateClientOnline,
-  onSimulateClientReview,
-  onSimulatePushPin,
 }) => {
   const isDark = theme === 'dark';
   const { dimensions } = useDeviceScreen();
@@ -770,8 +762,9 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            const token = project.guest_token || 'pm_sec_lumina88x';
-                            const guestUrl = `${window.location.origin}?review=${project.id}&token=${token}`;
+                            const token = project.guest_token;
+                            if (!token) return;
+                            const guestUrl = `${window.location.origin}/?review=${encodeURIComponent(project.id)}&token=${encodeURIComponent(token)}`;
                             const phone = (project.client_whatsapp || project.client_phone || '').replace(/[^0-9]/g, '');
                             const message = encodeURIComponent(
                               `Hello ${project.client_name}, your design proof for "${project.title}" is ready on CanvrLab Studio.\n\nReview & attach pushpin notes: ${guestUrl}\n\nMilestone Escrow: ₦${project.escrow_amount.toLocaleString('en-NG')}`
@@ -880,8 +873,9 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            const token = project.guest_token || 'pm_sec_lumina88x';
-                            const guestUrl = `${window.location.origin}?review=${project.id}&token=${token}`;
+                            const token = project.guest_token;
+                            if (!token) return;
+                            const guestUrl = `${window.location.origin}/?review=${encodeURIComponent(project.id)}&token=${encodeURIComponent(token)}`;
                             const phone = (project.client_whatsapp || project.client_phone || '').replace(/[^0-9]/g, '');
                             const message = encodeURIComponent(`Hello ${project.client_name}, your design proof for "${project.title}" is ready on CanvrLab Studio.\n\nReview & attach pushpin notes: ${guestUrl}\n\nMilestone Escrow: ₦${project.escrow_amount.toLocaleString('en-NG')}`);
                             const waUrl = phone ? `https://wa.me/${phone}?text=${message}` : `https://api.whatsapp.com/send?text=${message}`;
@@ -990,8 +984,9 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          const token = project.guest_token || 'pm_sec_lumina88x';
-                          const guestUrl = `${window.location.origin}?review=${project.id}&token=${token}`;
+                          const token = project.guest_token;
+                          if (!token) return;
+                          const guestUrl = `${window.location.origin}/?review=${encodeURIComponent(project.id)}&token=${encodeURIComponent(token)}`;
                           const phone = (project.client_whatsapp || project.client_phone || '').replace(/[^0-9]/g, '');
                           const message = encodeURIComponent(`Hello ${project.client_name}, your design proof for "${project.title}" is ready on CanvrLab Studio.\n\nReview & attach pushpin notes: ${guestUrl}\n\nMilestone Escrow: ₦${project.escrow_amount.toLocaleString('en-NG')}`);
                           const waUrl = phone ? `https://wa.me/${phone}?text=${message}` : `https://api.whatsapp.com/send?text=${message}`;

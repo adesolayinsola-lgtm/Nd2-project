@@ -1,39 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, EyeOff, Lock, Mail, User, ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle, Palette, UserCheck, Briefcase } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, User, ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle, Palette, UserCheck } from 'lucide-react';
 import { Theme } from '../types/theme';
 import { User as UserType, Role } from '../server/types';
-import { api } from '../api/client';
-import { saveSessionToken, USER_STORAGE_KEY } from '../utils/cookie';
-import { INITIAL_DATA } from '../shared/seedData';
-
-type DemoAccountKey = 'designer' | 'client' | 'studio-lead';
-
-const DEMO_ACCOUNTS: Record<
-  DemoAccountKey,
-  { email: string; role: Role; name: string; badge: string; subtitle: string }
-> = {
-  designer: {
-    email: 'adesola@canvrlab.com',
-    role: 'designer',
-    name: 'Otuyelu Adeyiyinsola',
-    badge: 'Creator',
-    subtitle: 'adesola@canvrlab.com',
-  },
-  client: {
-    email: 'steven@okoromedia.ng',
-    role: 'client',
-    name: 'Steven Okoro',
-    badge: 'Client',
-    subtitle: 'steven@okoromedia.ng',
-  },
-  'studio-lead': {
-    email: 'adesolayinsola@gmail.com',
-    role: 'designer',
-    name: 'Adesola Yinsola',
-    badge: 'Studio Lead',
-    subtitle: 'adesolayinsola@gmail.com',
-  },
-};
+import { useFirebaseAuth } from '../contexts/FirebaseProvider';
+import { formatFriendlyFirebaseError } from '../lib/firebase';
+import { USER_STORAGE_KEY } from '../utils/cookie';
 
 interface LoginPageProps {
   theme: Theme;
@@ -49,6 +20,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   initialMode = 'sign-in',
 }) => {
   const isDark = theme === 'dark';
+  const { signInWithGoogle, signInWithEmail, registerWithEmail, sendPasswordReset } = useFirebaseAuth();
 
   // Mode: 'sign-in' | 'create-account' | 'forgot-password'
   const [mode, setMode] = useState<'sign-in' | 'create-account' | 'forgot-password'>(initialMode);
@@ -66,19 +38,45 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   // States
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
     setErrorMsg(null);
+    setErrorCode(null);
     setSuccessMsg(null);
   }, [initialMode]);
 
-  // Handle Email + Password Sign In / Registration
+  // Handle Google Sign-In via Firebase Popup Auth (configured out of the box)
+  const handleGoogleAuth = async () => {
+    setErrorMsg(null);
+    setErrorCode(null);
+    setSuccessMsg(null);
+    setGoogleLoading(true);
+    try {
+      const user = await signInWithGoogle(selectedRole);
+      localStorage.removeItem('canvrlab_logged_out');
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+      setSuccessMsg(`Welcome, ${user.name}! Connected to Firebase.`);
+      setTimeout(() => {
+        onAuthSuccess(user);
+      }, 200);
+    } catch (err: any) {
+      setErrorCode(err?.code || null);
+      setErrorMsg(formatFriendlyFirebaseError(err, 'Google sign-in failed.'));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  // Handle Email + Password Sign In / Registration via Firebase Auth
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setErrorCode(null);
     setSuccessMsg(null);
 
     const cleanEmail = email.trim().toLowerCase();
@@ -101,65 +99,45 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     try {
       if (mode === 'sign-in') {
-        const res = await api.login({
-          email: cleanEmail,
-          password,
-        });
-
-        if (!res?.user || !res?.token) {
-          throw new Error('Authentication server did not issue a valid session token.');
-        }
-
-        localStorage.removeItem('canvrlab_demo_mode');
-        saveSessionToken(res.token);
+        const user = await signInWithEmail(cleanEmail, password);
         localStorage.removeItem('canvrlab_logged_out');
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-        setSuccessMsg(`Welcome back, ${res.user.name}!`);
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+        setSuccessMsg(`Welcome back, ${user.name}!`);
         setTimeout(() => {
-          onAuthSuccess(res.user);
-        }, 250);
+          onAuthSuccess(user);
+        }, 200);
       } else if (mode === 'create-account') {
-        const res = await api.register({
-          name: fullName.trim(),
-          email: cleanEmail,
-          password,
-          role: selectedRole,
-          company: selectedRole === 'designer' ? 'Creative Studio' : 'Client Organization',
-        });
-
-        if (!res?.user || !res?.token) {
-          throw new Error('Account registration did not issue a valid session token.');
-        }
-
-        localStorage.removeItem('canvrlab_demo_mode');
-        saveSessionToken(res.token);
+        const user = await registerWithEmail(fullName.trim(), cleanEmail, password, selectedRole);
         localStorage.removeItem('canvrlab_logged_out');
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-        setSuccessMsg(`Account created! Welcome, ${res.user.name}.`);
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+        setSuccessMsg(`Account created! Check ${cleanEmail} to verify your email for cloud saves, or use Google Sign-In.`);
         setTimeout(() => {
-          onAuthSuccess(res.user);
-        }, 250);
+          onAuthSuccess(user);
+        }, 500);
       }
     } catch (err: any) {
-      console.error('[Auth Error]:', err);
-      const msg = err.message || 'Authentication failed. Please verify your credentials.';
-      if (msg.toLowerCase().includes('already exists') || msg.toLowerCase().includes('already registered')) {
-        setErrorMsg('An account with this email already exists. Please sign in instead.');
-      } else if (
-        msg.toLowerCase().includes('invalid email or password') ||
-        msg.toLowerCase().includes('invalid login credentials') ||
-        msg.toLowerCase().includes('invalid_grant')
-      ) {
-        setErrorMsg('Invalid email or password. Please verify and try again.');
-      } else {
-        setErrorMsg(msg);
+      const code: string = err?.code || '';
+      const expectedCodes = new Set([
+        'auth/operation-not-allowed',
+        'auth/email-already-in-use',
+        'auth/invalid-credential',
+        'auth/wrong-password',
+        'auth/user-not-found',
+        'auth/weak-password',
+        'auth/too-many-requests',
+        'auth/popup-closed-by-user',
+      ]);
+      if (!expectedCodes.has(code)) {
+        console.error('[Firebase Auth Error]:', err);
       }
+      setErrorCode(code || null);
+      setErrorMsg(formatFriendlyFirebaseError(err, 'Authentication failed. Please verify your credentials.'));
     } finally {
       setLoading(false);
     }
   };
 
-  // Handle Forgot Password Submit
+  // Handle Forgot Password Submit via Firebase Auth
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -171,60 +149,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     setLoading(true);
     try {
-      await api.forgotPassword(cleanEmail);
+      await sendPasswordReset(cleanEmail);
       setForgotSuccess(true);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to process password recovery request.');
+      setErrorMsg(formatFriendlyFirebaseError(err, 'Unable to process password recovery request.'));
     } finally {
       setLoading(false);
     }
-  };
-
-  // Quick Demo Access — authenticates against backend first, with clean local fallback if offline
-  const handleQuickDemo = async (accountKey: DemoAccountKey) => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setLoading(true);
-
-    const account = DEMO_ACCOUNTS[accountKey];
-    const seedUser =
-      INITIAL_DATA.users.find((u) => u.email === account.email) ||
-      INITIAL_DATA.users.find((u) => u.role === account.role) ||
-      INITIAL_DATA.users[0];
-
-    const demoUser: UserType = {
-      ...seedUser,
-      name: seedUser?.name || account.name,
-      email: account.email,
-      role: account.role,
-    };
-
-    try {
-      const res = await Promise.race([
-        api.login({ email: account.email, password: 'canvrlab_demo_2026' }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
-      ]);
-
-      if (res && res.user && res.token) {
-        saveSessionToken(res.token);
-        localStorage.removeItem('canvrlab_demo_mode');
-        localStorage.removeItem('canvrlab_logged_out');
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
-        setSuccessMsg(`Signed in as ${res.user.name} (${res.user.role})`);
-        onAuthSuccess(res.user);
-        return;
-      }
-    } catch {
-      // Fall back to local demo preview only if backend is unreachable
-    } finally {
-      setLoading(false);
-    }
-
-    localStorage.setItem('canvrlab_demo_mode', 'true');
-    localStorage.removeItem('canvrlab_logged_out');
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(demoUser));
-    setSuccessMsg(`Entered demo workspace as ${demoUser.name} (${demoUser.role})`);
-    onAuthSuccess(demoUser);
   };
 
   return (
@@ -307,7 +238,34 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         {errorMsg && (
           <div className="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs flex items-start gap-2 animate-in fade-in">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span className="leading-snug">{errorMsg}</span>
+            <div className="leading-snug space-y-2">
+              <p>{errorMsg}</p>
+              {(errorCode === 'auth/email-already-in-use' || errorCode === 'auth/operation-not-allowed') && (
+                <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={handleGoogleAuth}
+                    disabled={googleLoading || loading}
+                    className="font-heading font-bold text-[#f97316] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Continue with Google &rarr;
+                  </button>
+                  {errorCode === 'auth/email-already-in-use' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('sign-in');
+                        setErrorMsg(null);
+                        setErrorCode(null);
+                      }}
+                      className="font-heading font-bold text-stone-700 dark:text-stone-200 hover:underline cursor-pointer"
+                    >
+                      Switch to Sign In
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -393,6 +351,46 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           </div>
         ) : (
           <div className="space-y-5">
+            {/* Primary Google Sign-In via Firebase Authentication */}
+            <button
+              type="button"
+              onClick={handleGoogleAuth}
+              disabled={googleLoading || loading}
+              className={`w-full py-2.5 px-4 rounded-xl border font-heading font-bold text-xs flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-50 ${
+                isDark
+                  ? 'bg-white text-stone-900 border-stone-200 hover:bg-stone-100'
+                  : 'bg-white text-stone-900 border-stone-300 hover:bg-stone-50 shadow-xs'
+              }`}
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                />
+              </svg>
+              <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+            </button>
+
+            <div className="relative flex items-center py-0.5">
+              <div className={`flex-grow border-t ${isDark ? 'border-stone-800' : 'border-stone-200'}`} />
+              <span className="shrink mx-3 text-[10px] font-mono uppercase tracking-wider text-stone-500">
+                or continue with email
+              </span>
+              <div className={`flex-grow border-t ${isDark ? 'border-stone-800' : 'border-stone-200'}`} />
+            </div>
+
             {/* Email + Password Form */}
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Registration: Full Name */}
@@ -538,62 +536,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 {!loading && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
-
-            {/* Quick Demo Credentials Footer */}
-            <div className={`mt-6 pt-5 border-t space-y-2.5 ${
-              isDark ? 'border-stone-800/80' : 'border-stone-200'
-            }`}>
-              <span className="text-[10px] font-mono uppercase font-bold text-stone-600 dark:text-stone-400 block text-center">
-                Instant Workspace Demo (No Login Required)
-              </span>
-              <div className="grid grid-cols-1 gap-2">
-                {(['designer', 'client', 'studio-lead'] as DemoAccountKey[]).map((key) => {
-                  const item = DEMO_ACCOUNTS[key];
-                  const Icon = key === 'designer' ? Palette : key === 'client' ? UserCheck : Briefcase;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => handleQuickDemo(key)}
-                      className={`w-full px-3 py-2 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-50 flex items-center justify-between gap-2 group ${
-                        isDark
-                          ? 'border-stone-800 bg-stone-900/60 hover:bg-stone-800 hover:border-[#f97316]/50 text-stone-200'
-                          : 'border-stone-200 bg-stone-50 hover:bg-orange-50/50 hover:border-[#f97316]/50 text-stone-800'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                          key === 'client'
-                            ? 'bg-amber-500/15 text-amber-500'
-                            : 'bg-[#f97316]/15 text-[#f97316]'
-                        }`}>
-                          <Icon className="w-3.5 h-3.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-heading font-bold truncate">
-                            {item.name}
-                          </div>
-                          <div className="text-[10px] font-mono text-stone-500 dark:text-stone-400 truncate">
-                            {item.subtitle}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md border ${
-                          isDark
-                            ? 'border-stone-700 bg-stone-950 text-stone-300'
-                            : 'border-stone-200 bg-white text-stone-600'
-                        }`}>
-                          {item.badge}
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-[#f97316] group-hover:translate-x-0.5 transition-all" />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         )}
       </div>
@@ -602,7 +544,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       <div className="mt-8 text-center text-xs text-stone-600 dark:text-stone-400 space-y-1">
         <p className="flex items-center justify-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Encrypted Session Storage &bull; NIBSS-Compliant Nigerian Banking Escrow</span>
+          <span>Secured by Firebase Authentication &amp; Cloud Firestore</span>
         </p>
         <p className="text-[11px] opacity-75">
           &copy; {new Date().getFullYear()} CanvrLab Studio. All rights reserved.
