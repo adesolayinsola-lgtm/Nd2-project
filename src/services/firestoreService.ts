@@ -20,6 +20,8 @@ import {
   writeBatch,
   runTransaction,
   Timestamp,
+  onSnapshot,
+  Unsubscribe,
 } from 'firebase/firestore';
 import { db, auth, OperationType, handleFirestoreError } from '../lib/firebase';
 import {
@@ -40,6 +42,7 @@ import {
   PlanTier,
   BillingCycle,
   PlanStatus,
+  ProjectTeamMember,
 } from '../server/types';
 import { INITIAL_DATA } from '../shared/seedData';
 
@@ -294,6 +297,20 @@ function mapSubcollectionsToProject(
     }))
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 
+  const teamMembers: ProjectTeamMember[] = Array.isArray(pData.teamMembers)
+    ? pData.teamMembers.slice(0, 25).map((m: any) => ({
+        id: safeStr(m?.id, 64, makeSafeId('tm')),
+        name: safeStr(m?.name, 120, 'Collaborator'),
+        email: safeEmail(m?.email, ''),
+        role: (['owner', 'lead_designer', 'reviewer', 'client', 'collaborator', 'art_director', 'copywriter'].includes(m?.role)
+          ? m.role
+          : 'collaborator') as ProjectTeamMember['role'],
+        status: m?.status === 'offline' || m?.status === 'idle' ? m.status : 'online',
+        joined_at: safeStr(m?.joined_at || m?.joinedAt, 64, new Date().toISOString()),
+        last_active_at: safeStr(m?.last_active_at || m?.lastActiveAt, 64, ''),
+      }))
+    : [];
+
   return {
     id: projectId,
     designer_id: pData.designerId || '',
@@ -315,7 +332,141 @@ function mapSubcollectionsToProject(
     escrow_tx_hash: pData.escrowTxHash || undefined,
     assets,
     escrow_transactions: transactions,
+    team_members: teamMembers,
+    teamMembers,
   };
+}
+
+function isValidSharedToken(token: unknown): token is string {
+  return typeof token === 'string' && token.length >= 16 && ID_PATTERN.test(token);
+}
+
+function mergeSharedReviewIntoProject(
+  base: Project,
+  sharedData: Record<string, any> | null | undefined
+): Project {
+  if (!sharedData) return base;
+
+  const feedback: any[] = Array.isArray(sharedData.guestFeedback) ? sharedData.guestFeedback : [];
+  const defaultReviewer = sharedData.clientName || base.client_name || 'Client Reviewer';
+
+  const mergedAssets: Asset[] = (base.assets || []).map((asset) => {
+    const baseAnns: Annotation[] = (asset.annotations || []).map((ann) => ({
+      ...ann,
+      comments: [...(ann.comments || [])],
+    }));
+
+    const guestPins = feedback.filter((item) => item?.kind === 'pin' && item.assetId === asset.id);
+    for (const gp of guestPins) {
+      if (baseAnns.some((x) => x.id === gp.id)) continue;
+      baseAnns.push({
+        id: String(gp.id),
+        asset_id: asset.id,
+        pin_number: baseAnns.length + 1,
+        markup_type: (gp.markupType as MarkupType) || 'pin',
+        coord_x: Number(gp.coordX) || 0,
+        coord_y: Number(gp.coordY) || 0,
+        box_width: gp.boxWidth !== undefined ? Number(gp.boxWidth) : undefined,
+        box_height: gp.boxHeight !== undefined ? Number(gp.boxHeight) : undefined,
+        freehand_path: gp.freehandPath || undefined,
+        category: (gp.category as PinCategory) || 'visual',
+        priority: (gp.priority as PinPriority) || 'medium',
+        resolution_status: 'unresolved',
+        is_resolved: false,
+        created_by: gp.authorName || defaultReviewer,
+        created_at: gp.createdAt || new Date().toISOString(),
+        comments: [
+          {
+            id: `comm_${gp.id}`,
+            annotation_id: String(gp.id),
+            author_name: gp.authorName || defaultReviewer,
+            is_client: true,
+            message: String(gp.message || ''),
+            created_at: gp.createdAt || new Date().toISOString(),
+          },
+        ],
+      });
+    }
+
+    const guestComments = feedback.filter((item) => item?.kind === 'comment');
+    for (const gc of guestComments) {
+      const targetPin = baseAnns.find((x) => x.id === gc.annotationId);
+      if (!targetPin) continue;
+      if (targetPin.comments.some((c) => c.id === gc.id)) continue;
+      targetPin.comments.push({
+        id: String(gc.id),
+        annotation_id: String(gc.annotationId),
+        author_name: gc.authorName || defaultReviewer,
+        is_client: true,
+        message: String(gc.message || ''),
+        created_at: gc.createdAt || new Date().toISOString(),
+      });
+    }
+
+    return {
+      ...asset,
+      annotations: baseAnns,
+    };
+  });
+
+  const sharedUpdatedIso = tsToIso(sharedData.updatedAt);
+  const sharedMs = Date.parse(sharedUpdatedIso) || 0;
+  const baseMs = Date.parse(base.updated_at || '') || 0;
+  const sharedStage = sharedData.approvalStage as ApprovalStage | undefined;
+  const shouldAdoptSharedStage =
+    sharedStage === 'approved' ||
+    (sharedStage === 'changes_requested' &&
+      (base.approval_stage === 'awaiting_client_review' || sharedMs >= baseMs - 1000)) ||
+    (sharedStage && ['awaiting_client_review', 'changes_requested', 'approved'].includes(sharedStage) && sharedMs > baseMs);
+
+  const mergedEscrowStatus =
+    sharedData.escrowStatus === 'released' ? 'released' : base.escrow_status;
+
+  const hasReleasedTx = (base.escrow_transactions || []).some((tx) => tx.status === 'released');
+  const mergedTransactions: EscrowTransaction[] =
+    mergedEscrowStatus === 'released' && !hasReleasedTx
+      ? [
+          {
+            id: `tx_shared_${base.id}`,
+            project_id: base.id,
+            amount: Number(sharedData.escrowAmount ?? base.escrow_amount) || 0,
+            currency: 'NGN',
+            status: 'released',
+            tx_hash: sharedData.escrowTxHash || base.escrow_tx_hash || 'verified-client-signoff',
+            signature: sharedData.clientSignature || sharedData.clientName || base.client_name,
+            client_name: sharedData.clientName || base.client_name,
+            notes: sharedData.clientNotes || 'Client sign-off submitted via guest review link.',
+            timestamp: sharedUpdatedIso,
+          },
+          ...(base.escrow_transactions || []),
+        ]
+      : base.escrow_transactions || [];
+
+  return {
+    ...base,
+    client_name: sharedData.clientName || base.client_name,
+    client_company: sharedData.clientCompany ?? base.client_company,
+    approval_stage: shouldAdoptSharedStage && sharedStage ? sharedStage : base.approval_stage,
+    escrow_status: mergedEscrowStatus,
+    client_notes: sharedData.clientNotes || base.client_notes,
+    client_signature: sharedData.clientSignature || base.client_signature,
+    updated_at: sharedMs > baseMs ? sharedUpdatedIso : base.updated_at,
+    assets: mergedAssets,
+    escrow_transactions: mergedTransactions,
+  };
+}
+
+function reportSnapshotError(
+  error: unknown,
+  operationType: OperationType,
+  path: string,
+  onError?: (err: unknown) => void
+) {
+  try {
+    handleFirestoreError(error, operationType, path);
+  } catch (formatted) {
+    onError?.(formatted);
+  }
 }
 
 export const firestoreService = {
@@ -518,21 +669,32 @@ export const firestoreService = {
       const pSnap = await getDoc(doc(db, 'projects', projectId));
       if (!pSnap.exists()) return null;
 
-      const [assetsSnap, annsSnap, commentsSnap, txSnap] = await Promise.all([
+      const pData = pSnap.data();
+      const guestToken = pData.guestToken;
+
+      const [assetsSnap, annsSnap, commentsSnap, txSnap, sharedSnap] = await Promise.all([
         getDocs(query(collection(db, 'projects', projectId, 'assets'), where('designerId', '==', uid), limit(50))),
         getDocs(query(collection(db, 'projects', projectId, 'annotations'), where('designerId', '==', uid), limit(200))),
         getDocs(query(collection(db, 'projects', projectId, 'comments'), where('designerId', '==', uid), limit(500))),
         getDocs(query(collection(db, 'projects', projectId, 'transactions'), where('designerId', '==', uid), limit(50))),
+        isValidSharedToken(guestToken)
+          ? getDoc(doc(db, 'sharedReviews', guestToken)).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
-      return mapSubcollectionsToProject(
+      const base = mapSubcollectionsToProject(
         pSnap.id,
-        pSnap.data(),
+        pData,
         assetsSnap.docs.map((d) => ({ id: d.id, data: d.data() })),
         annsSnap.docs.map((d) => ({ id: d.id, data: d.data() })),
         commentsSnap.docs.map((d) => ({ id: d.id, data: d.data() })),
         txSnap.docs.map((d) => ({ id: d.id, data: d.data() }))
       );
+
+      if (sharedSnap && sharedSnap.exists()) {
+        return mergeSharedReviewIntoProject(base, sharedSnap.data());
+      }
+      return base;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, path);
     }
@@ -695,6 +857,49 @@ export const firestoreService = {
     }
   },
 
+  async updateProjectTeamMembers(
+    projectId: string,
+    members: Array<{
+      id?: string;
+      name: string;
+      email: string;
+      role: string;
+      status?: string;
+      joined_at?: string;
+      last_active_at?: string;
+    }>
+  ): Promise<Project> {
+    requireUid();
+    const path = `projects/${projectId}`;
+    try {
+      const sanitized = (Array.isArray(members) ? members : [])
+        .slice(0, 25)
+        .filter((m) => typeof m?.name === 'string' && m.name.trim() && typeof m?.email === 'string' && m.email.trim())
+        .map((m) => ({
+          id: safeStr(m.id, 64, makeSafeId('tm')),
+          name: safeStr(m.name, 120, 'Collaborator'),
+          email: safeEmail(m.email, 'member@studio.workspace'),
+          role: ['owner', 'lead_designer', 'reviewer', 'client', 'collaborator', 'art_director', 'copywriter'].includes(m.role)
+            ? m.role
+            : 'collaborator',
+          status: m.status === 'offline' || m.status === 'idle' ? m.status : 'online',
+          joinedAt: safeStr(m.joined_at, 64, new Date().toISOString()),
+          lastActiveAt: safeStr(m.last_active_at, 64, 'Active now'),
+        }));
+
+      await updateDoc(doc(db, 'projects', projectId), {
+        teamMembers: sanitized,
+        updatedAt: serverTimestamp(),
+      });
+
+      const updated = await this.getProjectById(projectId);
+      if (!updated) throw new Error('Project not found.');
+      return updated;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
   async updateApprovalStage(projectId: string, stage: ApprovalStage): Promise<Project> {
     requireUid();
     const path = `projects/${projectId}`;
@@ -705,7 +910,8 @@ export const firestoreService = {
       });
       const updated = await this.getProjectById(projectId);
       if (!updated) throw new Error('Project not found.');
-      return updated;
+      await this.syncSharedReviewIfPublished({ ...updated, approval_stage: stage }).catch(() => {});
+      return { ...updated, approval_stage: stage };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
@@ -766,6 +972,7 @@ export const firestoreService = {
       const updatedProject = await this.getProjectById(projectId);
       const asset = updatedProject?.assets.find((a) => a.id === assetId);
       if (!updatedProject || !asset) throw new Error('Failed to load newly uploaded version.');
+      await this.syncSharedReviewIfPublished(updatedProject).catch(() => {});
       return { asset, project: updatedProject };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -789,6 +996,7 @@ export const firestoreService = {
       await batch.commit();
       const updated = await this.getProjectById(projectId);
       if (!updated) throw new Error('Project not found.');
+      await this.syncSharedReviewIfPublished(updated).catch(() => {});
       return updated;
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -871,10 +1079,104 @@ export const firestoreService = {
         .flatMap((a) => a.annotations)
         .find((a) => a.id === annId);
       if (!updatedProject || !foundAnn) throw new Error('Annotation could not be reloaded.');
+      await this.syncSharedReviewIfPublished(updatedProject).catch(() => {});
       return { annotation: foundAnn, project: updatedProject };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
+  },
+
+  async promoteGuestPinIfNeeded(projectId: string, annotationId: string): Promise<boolean> {
+    const uid = requireUid();
+    const existingAnn = await getDoc(doc(db, 'projects', projectId, 'annotations', annotationId));
+    if (existingAnn.exists()) return true;
+
+    const projSnap = await getDoc(doc(db, 'projects', projectId));
+    if (!projSnap.exists()) return false;
+    const guestToken = projSnap.data().guestToken;
+    if (!isValidSharedToken(guestToken)) return false;
+
+    const sharedSnap = await getDoc(doc(db, 'sharedReviews', guestToken));
+    if (!sharedSnap.exists()) return false;
+    const sData = sharedSnap.data();
+    const feedback: any[] = Array.isArray(sData.guestFeedback) ? sData.guestFeedback : [];
+    const gp = feedback.find((item) => item?.kind === 'pin' && item.id === annotationId);
+    if (!gp) return false;
+
+    const existingAnnsSnap = await getDocs(
+      query(collection(db, 'projects', projectId, 'annotations'), where('designerId', '==', uid), limit(200))
+    );
+    const sameAssetCount = existingAnnsSnap.docs.filter((d) => d.data().assetId === gp.assetId).length;
+    const nextPinNum = sameAssetCount + 1;
+
+    const batch = writeBatch(db);
+    const annPayload: Record<string, any> = {
+      id: annotationId,
+      projectId,
+      assetId: gp.assetId,
+      designerId: uid,
+      pinNumber: nextPinNum,
+      markupType: (gp.markupType as MarkupType) || 'pin',
+      coordX: safeNum(gp.coordX, 0, 100, 50),
+      coordY: safeNum(gp.coordY, 0, 100, 50),
+      category: (gp.category as PinCategory) || 'visual',
+      priority: (gp.priority as PinPriority) || 'medium',
+      resolutionStatus: 'unresolved',
+      isResolved: false,
+      createdBy: safeStr(gp.authorName, 120, sData.clientName || 'Client Reviewer'),
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (gp.boxWidth !== undefined) annPayload.boxWidth = safeNum(gp.boxWidth, 0, 100, 10);
+    if (gp.boxHeight !== undefined) annPayload.boxHeight = safeNum(gp.boxHeight, 0, 100, 10);
+    if (gp.freehandPath) annPayload.freehandPath = safeStr(gp.freehandPath, 10000);
+    batch.set(doc(db, 'projects', projectId, 'annotations', annotationId), annPayload);
+
+    const initCommId = makeSafeId('comm');
+    batch.set(doc(db, 'projects', projectId, 'comments', initCommId), {
+      id: initCommId,
+      projectId,
+      annotationId,
+      designerId: uid,
+      authorName: safeStr(gp.authorName, 120, sData.clientName || 'Client Reviewer'),
+      authorUid: uid,
+      isClient: true,
+      message: safeStr(gp.message, 2000, 'Client feedback attached.'),
+      createdAt: serverTimestamp(),
+    });
+
+    const guestReplies = feedback.filter((item) => item?.kind === 'comment' && item.annotationId === annotationId);
+    for (const gc of guestReplies) {
+      const replyId = ID_PATTERN.test(String(gc.id || '')) ? String(gc.id) : makeSafeId('comm');
+      batch.set(doc(db, 'projects', projectId, 'comments', replyId), {
+        id: replyId,
+        projectId,
+        annotationId,
+        designerId: uid,
+        authorName: safeStr(gc.authorName, 120, sData.clientName || 'Client Reviewer'),
+        authorUid: uid,
+        isClient: true,
+        message: safeStr(gc.message, 2000, 'Client note'),
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    batch.update(doc(db, 'projects', projectId), {
+      pinCount: existingAnnsSnap.size + 1,
+      updatedAt: serverTimestamp(),
+    });
+
+    const remainingFeedback = feedback.filter(
+      (item) => !(item?.id === annotationId || (item?.kind === 'comment' && item.annotationId === annotationId))
+    );
+    batch.update(doc(db, 'sharedReviews', guestToken), {
+      guestFeedback: remainingFeedback,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return true;
   },
 
   async updateAnnotationStatus(
@@ -885,6 +1187,7 @@ export const firestoreService = {
   ): Promise<{ annotation: Annotation; project: Project }> {
     const path = `projects/${projectId}/annotations/${annotationId}`;
     try {
+      await this.promoteGuestPinIfNeeded(projectId, annotationId);
       await updateDoc(doc(db, 'projects', projectId, 'annotations', annotationId), {
         resolutionStatus: status,
         isResolved: status === 'resolved',
@@ -896,6 +1199,7 @@ export const firestoreService = {
         .flatMap((a) => a.annotations)
         .find((a) => a.id === annotationId);
       if (!updatedProject || !foundAnn) throw new Error('Annotation not found.');
+      await this.syncSharedReviewIfPublished(updatedProject).catch(() => {});
       return { annotation: foundAnn, project: updatedProject };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -914,6 +1218,7 @@ export const firestoreService = {
   ): Promise<{ annotation: Annotation; project: Project }> {
     const path = `projects/${projectId}/annotations/${annotationId}`;
     try {
+      await this.promoteGuestPinIfNeeded(projectId, annotationId);
       const payload: Record<string, any> = { updatedAt: serverTimestamp() };
       if (data.category !== undefined) payload.category = data.category;
       if (data.priority !== undefined) payload.priority = data.priority;
@@ -926,6 +1231,7 @@ export const firestoreService = {
         .flatMap((a) => a.annotations)
         .find((a) => a.id === annotationId);
       if (!updatedProject || !foundAnn) throw new Error('Annotation not found.');
+      await this.syncSharedReviewIfPublished(updatedProject).catch(() => {});
       return { annotation: foundAnn, project: updatedProject };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -941,6 +1247,7 @@ export const firestoreService = {
     const commId = makeSafeId('comm');
     const path = `projects/${projectId}/comments/${commId}`;
     try {
+      await this.promoteGuestPinIfNeeded(projectId, annotationId);
       await setDoc(doc(db, 'projects', projectId, 'comments', commId), {
         id: commId,
         projectId,
@@ -959,6 +1266,7 @@ export const firestoreService = {
         .flatMap((a) => a.comments)
         .find((c) => c.id === commId);
       if (!comment) throw new Error('Comment could not be reloaded.');
+      await this.syncSharedReviewIfPublished(updatedProject).catch(() => {});
       return { comment, project: updatedProject };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
@@ -972,7 +1280,29 @@ export const firestoreService = {
       const targetSnap = await getDoc(doc(db, 'projects', projectId, 'annotations', annotationId));
       const assetId = targetSnap.exists() ? targetSnap.data().assetId : null;
 
-      await deleteDoc(doc(db, 'projects', projectId, 'annotations', annotationId));
+      if (targetSnap.exists()) {
+        await deleteDoc(doc(db, 'projects', projectId, 'annotations', annotationId));
+      } else {
+        const projSnap = await getDoc(doc(db, 'projects', projectId));
+        const guestToken = projSnap.exists() ? projSnap.data().guestToken : null;
+        if (isValidSharedToken(guestToken)) {
+          const sharedSnap = await getDoc(doc(db, 'sharedReviews', guestToken));
+          if (sharedSnap.exists()) {
+            const prevFeedback: any[] = Array.isArray(sharedSnap.data().guestFeedback)
+              ? sharedSnap.data().guestFeedback
+              : [];
+            const nextFeedback = prevFeedback.filter(
+              (item) => !(item?.id === annotationId || (item?.kind === 'comment' && item.annotationId === annotationId))
+            );
+            if (nextFeedback.length !== prevFeedback.length) {
+              await updateDoc(doc(db, 'sharedReviews', guestToken), {
+                guestFeedback: nextFeedback,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        }
+      }
 
       if (assetId) {
         const remainingSnap = await getDocs(
@@ -997,6 +1327,7 @@ export const firestoreService = {
 
       const updated = await this.getProjectById(projectId);
       if (!updated) throw new Error('Project not found.');
+      await this.syncSharedReviewIfPublished(updated).catch(() => {});
       return updated;
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
@@ -1042,6 +1373,7 @@ export const firestoreService = {
       const updatedProject = await this.getProjectById(projectId);
       const tx = updatedProject?.escrow_transactions.find((t) => t.id === txId);
       if (!updatedProject || !tx) throw new Error('Failed to verify released escrow record.');
+      await this.syncSharedReviewIfPublished(updatedProject).catch(() => {});
       return { project: updatedProject, transaction: tx };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1152,7 +1484,13 @@ export const firestoreService = {
 
       for (const asset of assets) {
         const safePreview = await ensureFirestoreSafePreviewUrl(asset.preview_url);
-        const compactedAnns = (asset.annotations || []).slice(0, 200).map((ann) => ({
+        const guestPinIds = new Set(
+          existingFeedback.filter((f: any) => f?.kind === 'pin').map((f: any) => String(f.id))
+        );
+        const compactedAnns = (asset.annotations || [])
+          .filter((ann) => !guestPinIds.has(ann.id))
+          .slice(0, 200)
+          .map((ann) => ({
           id: ann.id,
           asset_id: asset.id,
           pin_number: ann.pin_number,
@@ -1448,15 +1786,98 @@ export const firestoreService = {
     }
   },
 
-  async submitGuestRevisionRequest(guestToken: string, notes?: string): Promise<Project> {
+  async syncSharedReviewIfPublished(project: Project): Promise<void> {
+    if (!auth.currentUser?.emailVerified) return;
+    const token = project.guest_token;
+    if (!isValidSharedToken(token)) return;
+    try {
+      const existingSnap = await getDoc(doc(db, 'sharedReviews', token));
+      if (!existingSnap.exists()) return;
+      await this.publishSharedReview(project);
+    } catch {
+      // Non-blocking mirror sync
+    }
+  },
+
+  async submitGuestBatchCorrections(
+    guestToken: string,
+    payload: {
+      summary_note?: string;
+      reviewer_name?: string;
+      pending_pin?: {
+        assetId: string;
+        markup_type: MarkupType;
+        coord_x: number;
+        coord_y: number;
+        box_width?: number;
+        box_height?: number;
+        freehand_path?: string;
+        category: PinCategory;
+        priority: PinPriority;
+        created_by: string;
+        initial_message: string;
+      };
+    }
+  ): Promise<Project> {
     const path = `sharedReviews/${guestToken}`;
     try {
       const ref = doc(db, 'sharedReviews', guestToken);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) throw new Error('Review link not found or expired.');
+      const existing = snap.data();
+      if (existing.approvalStage === 'approved' && existing.escrowStatus === 'released') {
+        throw new Error('This deliverable is already finalized and approved.');
+      }
+
+      const prevFeedback: any[] = Array.isArray(existing.guestFeedback) ? existing.guestFeedback : [];
+      const nextFeedback = [...prevFeedback];
+
+      if (payload.pending_pin && payload.pending_pin.initial_message?.trim()) {
+        if (nextFeedback.length >= 100) {
+          throw new Error('This review link has reached the 100 feedback entry limit.');
+        }
+        const entry: Record<string, any> = {
+          id: makeSafeId('gpin'),
+          kind: 'pin',
+          assetId: payload.pending_pin.assetId,
+          markupType: payload.pending_pin.markup_type || 'pin',
+          coordX: safeNum(payload.pending_pin.coord_x, 0, 100, 50),
+          coordY: safeNum(payload.pending_pin.coord_y, 0, 100, 50),
+          category: payload.pending_pin.category || 'visual',
+          priority: payload.pending_pin.priority || 'medium',
+          authorName: safeStr(
+            payload.pending_pin.created_by || payload.reviewer_name,
+            120,
+            existing.clientName || 'Client Reviewer'
+          ),
+          message: safeStr(payload.pending_pin.initial_message, 1000, 'Client feedback attached.'),
+          createdAt: new Date().toISOString(),
+        };
+        if (payload.pending_pin.box_width !== undefined) {
+          entry.boxWidth = safeNum(payload.pending_pin.box_width, 0, 100, 10);
+        }
+        if (payload.pending_pin.box_height !== undefined) {
+          entry.boxHeight = safeNum(payload.pending_pin.box_height, 0, 100, 10);
+        }
+        if (payload.pending_pin.freehand_path) {
+          entry.freehandPath = safeStr(payload.pending_pin.freehand_path, 3500);
+        }
+        nextFeedback.push(entry);
+      }
+
+      const totalPinsCount = nextFeedback.filter((item) => item?.kind === 'pin').length;
+      const defaultSummary = `Client saved ${totalPinsCount || 'review'} correction${totalPinsCount === 1 ? '' : 's'} at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
+
       const updatePayload: Record<string, any> = {
         approvalStage: 'changes_requested',
+        guestFeedback: nextFeedback,
+        clientNotes: safeStr(payload.summary_note, 1000, existing.clientNotes || defaultSummary),
         updatedAt: serverTimestamp(),
       };
-      if (notes) updatePayload.clientNotes = safeStr(notes, 1000);
+      if (payload.reviewer_name?.trim()) {
+        updatePayload.clientName = safeStr(payload.reviewer_name, 120, existing.clientName || 'Client Reviewer');
+      }
+
       await updateDoc(ref, updatePayload);
       const updated = await this.getSharedReviewByToken(guestToken);
       if (!updated) throw new Error('Could not reload shared review.');
@@ -1464,6 +1885,76 @@ export const firestoreService = {
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
+  },
+
+  async saveClientCorrectionsToProject(
+    projectId: string,
+    payload: { summary_note?: string; reviewer_name?: string }
+  ): Promise<Project> {
+    requireUid();
+    const path = `projects/${projectId}`;
+    try {
+      await updateDoc(doc(db, 'projects', projectId), {
+        approvalStage: 'changes_requested',
+        updatedAt: serverTimestamp(),
+      });
+
+      const currentProj = await this.getProjectById(projectId);
+      if (!currentProj) throw new Error('Project not found.');
+
+      if (isValidSharedToken(currentProj.guest_token)) {
+        const token = await this.publishSharedReview(currentProj);
+        const noteText = safeStr(
+          payload.summary_note,
+          1000,
+          currentProj.client_notes ||
+            `Client saved corrections at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+        );
+        await updateDoc(doc(db, 'sharedReviews', token), {
+          approvalStage: 'changes_requested',
+          clientNotes: noteText,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const fresh = await this.getProjectById(projectId);
+      if (!fresh) throw new Error('Project not found.');
+      return fresh;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async saveAndSubmitDesignerWork(
+    projectId: string,
+    designerName?: string
+  ): Promise<Project> {
+    requireUid();
+    const path = `projects/${projectId}`;
+    try {
+      const currentProj = await this.getProjectById(projectId);
+      if (!currentProj) throw new Error('Project not found.');
+
+      const nextStage: ApprovalStage =
+        currentProj.approval_stage === 'approved' ? 'approved' : 'awaiting_client_review';
+
+      await updateDoc(doc(db, 'projects', projectId), {
+        approvalStage: nextStage,
+        updatedAt: serverTimestamp(),
+      });
+
+      const refreshed = await this.getProjectById(projectId);
+      if (!refreshed) throw new Error('Project not found.');
+
+      await this.publishSharedReview(refreshed, designerName);
+      return refreshed;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  },
+
+  async submitGuestRevisionRequest(guestToken: string, notes?: string): Promise<Project> {
+    return this.submitGuestBatchCorrections(guestToken, { summary_note: notes });
   },
 
   async submitGuestApproval(
@@ -1490,4 +1981,231 @@ export const firestoreService = {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   },
+
+  // ---------------------------------------------------------------------------
+  // REAL-TIME FIRESTORE LISTENERS (Bounded, Cleanup-Safe, Zero Write Loops)
+  // ---------------------------------------------------------------------------
+  subscribeToSharedReview(
+    guestToken: string,
+    onUpdate: (project: Project) => void,
+    onError?: (err: unknown) => void
+  ): Unsubscribe {
+    if (!isValidSharedToken(guestToken)) {
+      return () => {};
+    }
+    const path = `sharedReviews/${guestToken}`;
+    let seq = 0;
+    let isDisposed = false;
+
+    return onSnapshot(
+      doc(db, 'sharedReviews', guestToken),
+      async (snap) => {
+        if (isDisposed || !snap.exists()) return;
+        const currentSeq = ++seq;
+        try {
+          const fresh = await this.getSharedReviewByToken(guestToken);
+          if (!isDisposed && currentSeq === seq && fresh) {
+            onUpdate(fresh);
+          }
+        } catch (err) {
+          onError?.(err);
+        }
+      },
+      (err) => {
+        reportSnapshotError(err, OperationType.GET, path, onError);
+      }
+    );
+  },
+
+  subscribeToUserProjects(
+    uid: string,
+    onUpdate: (projects: Project[]) => void,
+    onError?: (err: unknown) => void
+  ): Unsubscribe {
+    if (!uid || !ID_PATTERN.test(uid)) {
+      return () => {};
+    }
+
+    let isDisposed = false;
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    let fetchSeq = 0;
+    const baseProjects = new Map<string, Project>();
+    const sharedByToken = new Map<string, Record<string, any>>();
+    const sharedUnsubs = new Map<string, Unsubscribe>();
+    const subUnsubs = new Map<string, Unsubscribe[]>();
+
+    const emitMerged = () => {
+      if (isDisposed) return;
+      const mergedList = Array.from(baseProjects.values())
+        .map((proj) => {
+          const sharedData = isValidSharedToken(proj.guest_token)
+            ? sharedByToken.get(proj.guest_token)
+            : undefined;
+          return mergeSharedReviewIntoProject(proj, sharedData);
+        })
+        .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+      onUpdate(mergedList);
+    };
+
+    const reloadProjectFull = async (projectId: string) => {
+      const seq = ++fetchSeq;
+      try {
+        const fresh = await this.getProjectById(projectId);
+        if (isDisposed || !fresh) return;
+        baseProjects.set(projectId, fresh);
+        if (seq === fetchSeq || true) {
+          emitMerged();
+        }
+      } catch (err) {
+        onError?.(err);
+      }
+    };
+
+    const scheduleFullRefresh = (projectIds: string[]) => {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(async () => {
+        if (isDisposed) return;
+        const seq = ++fetchSeq;
+        try {
+          const results = await Promise.all(
+            projectIds.map((pid) => this.getProjectById(pid).catch(() => baseProjects.get(pid) || null))
+          );
+          if (isDisposed || seq !== fetchSeq) return;
+          const nextIds = new Set(projectIds);
+          for (const key of Array.from(baseProjects.keys())) {
+            if (!nextIds.has(key)) baseProjects.delete(key);
+          }
+          for (const p of results) {
+            if (p) baseProjects.set(p.id, p);
+          }
+          emitMerged();
+        } catch (err) {
+          onError?.(err);
+        }
+      }, 60);
+    };
+
+    const syncSharedListeners = (tokens: string[]) => {
+      const cappedTokens = tokens.slice(0, 20);
+      const wanted = new Set(cappedTokens);
+
+      for (const [tok, unsub] of sharedUnsubs.entries()) {
+        if (!wanted.has(tok)) {
+          unsub();
+          sharedUnsubs.delete(tok);
+          sharedByToken.delete(tok);
+        }
+      }
+
+      for (const tok of cappedTokens) {
+        if (sharedUnsubs.has(tok)) continue;
+        const unsub = onSnapshot(
+          doc(db, 'sharedReviews', tok),
+          (snap) => {
+            if (isDisposed) return;
+            if (snap.exists()) {
+              sharedByToken.set(tok, snap.data());
+            } else {
+              sharedByToken.delete(tok);
+            }
+            emitMerged();
+          },
+          (err) => {
+            reportSnapshotError(err, OperationType.GET, `sharedReviews/${tok}`, onError);
+          }
+        );
+        sharedUnsubs.set(tok, unsub);
+      }
+    };
+
+    const syncSubcollectionListeners = (projectIds: string[]) => {
+      const cappedIds = projectIds.slice(0, 12);
+      const wanted = new Set(cappedIds);
+
+      for (const [pid, unsubs] of subUnsubs.entries()) {
+        if (!wanted.has(pid)) {
+          unsubs.forEach((u) => u());
+          subUnsubs.delete(pid);
+        }
+      }
+
+      for (const pid of cappedIds) {
+        if (subUnsubs.has(pid)) continue;
+        let firstAnn = true;
+        let firstComm = true;
+        let firstAsset = true;
+
+        const annUnsub = onSnapshot(
+          query(collection(db, 'projects', pid, 'annotations'), where('designerId', '==', uid), limit(200)),
+          () => {
+            if (firstAnn) {
+              firstAnn = false;
+              return;
+            }
+            void reloadProjectFull(pid);
+          },
+          (err) => reportSnapshotError(err, OperationType.LIST, `projects/${pid}/annotations`, onError)
+        );
+
+        const commUnsub = onSnapshot(
+          query(collection(db, 'projects', pid, 'comments'), where('designerId', '==', uid), limit(500)),
+          () => {
+            if (firstComm) {
+              firstComm = false;
+              return;
+            }
+            void reloadProjectFull(pid);
+          },
+          (err) => reportSnapshotError(err, OperationType.LIST, `projects/${pid}/comments`, onError)
+        );
+
+        const assetUnsub = onSnapshot(
+          query(collection(db, 'projects', pid, 'assets'), where('designerId', '==', uid), limit(50)),
+          () => {
+            if (firstAsset) {
+              firstAsset = false;
+              return;
+            }
+            void reloadProjectFull(pid);
+          },
+          (err) => reportSnapshotError(err, OperationType.LIST, `projects/${pid}/assets`, onError)
+        );
+
+        subUnsubs.set(pid, [annUnsub, commUnsub, assetUnsub]);
+      }
+    };
+
+    const rootUnsub = onSnapshot(
+      query(collection(db, 'projects'), where('designerId', '==', uid), limit(25)),
+      (snap) => {
+        if (isDisposed) return;
+        const ids: string[] = [];
+        const tokens: string[] = [];
+        for (const d of snap.docs) {
+          ids.push(d.id);
+          const tok = d.data().guestToken;
+          if (isValidSharedToken(tok)) {
+            tokens.push(tok);
+          }
+        }
+        syncSharedListeners(tokens);
+        syncSubcollectionListeners(ids);
+        scheduleFullRefresh(ids);
+      },
+      (err) => {
+        reportSnapshotError(err, OperationType.LIST, 'projects', onError);
+      }
+    );
+
+    return () => {
+      isDisposed = true;
+      if (reloadTimer) clearTimeout(reloadTimer);
+      rootUnsub();
+      for (const unsub of sharedUnsubs.values()) unsub();
+      sharedUnsubs.clear();
+      for (const list of subUnsubs.values()) list.forEach((u) => u());
+      subUnsubs.clear();
+    };
+  },
 };
+

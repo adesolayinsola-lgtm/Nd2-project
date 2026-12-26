@@ -282,12 +282,7 @@ class Database {
     }
 
     const customMembers = (data as any).teamMembers || (data as any).team_members;
-    const initialTeamMembers = Array.isArray(customMembers) && customMembers.length > 0
-      ? customMembers
-      : [
-          { id: 'tm_owner', name: 'Workspace Lead', role: 'designer', status: 'online' },
-          { id: 'tm_client', name: data.client_name, email: data.client_email, role: 'client', status: 'online' }
-        ];
+    const initialTeamMembers = Array.isArray(customMembers) ? customMembers : [];
 
     const newProject: Project = {
       id: projectId,

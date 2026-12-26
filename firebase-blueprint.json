@@ -51,6 +51,7 @@
         "assetCount": { "type": "number" },
         "pinCount": { "type": "number" },
         "resolvedPinCount": { "type": "number" },
+        "teamMembers": { "type": "array", "description": "Bounded list of up to 25 user-added project team collaborators." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -7,7 +7,7 @@
 4. **Immutable Identities & Timestamps**: `id`, `designerId`, `userId`, `projectId`, `createdAt`, and `email` (on users) cannot be altered after creation. Timestamps must equal `request.time`.
 5. **Terminal Escrow Lock**: Once a project reaches `approvalStage == 'approved'` and `escrowStatus == 'released'`, further updates to `approvalStage`, `escrowStatus`, or `escrowAmount` are denied.
 6. **Immutable Ledger Records**: `/projects/{projectId}/transactions/{transactionId}` and `/auditLogs/{logId}` are append-only (`allow update, delete: if false;`).
-7. **Strict Schema & Bounds**: Every write validates required/allowed keys (`hasAll`/`hasOnly`), data types, string `.size()` limits, numeric bounds, ID regex (`^[a-zA-Z0-9_\-]+$`), and bounded array lengths (`portfolioProjectIds.size() <= 50`).
+7. **Strict Schema & Bounds**: Every write validates required/allowed keys (`hasAll`/`hasOnly`), data types, string `.size()` limits, numeric bounds, ID regex (`^[a-zA-Z0-9_\-]+$`), and bounded array lengths (`portfolioProjectIds.size() <= 50`, `teamMembers.size() <= 25`).
 8. **Secure List Queries**: Every `allow list` rule enforces `resource.data.designerId == request.auth.uid` (or `resource.data.userId == request.auth.uid` on `auditLogs`).
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)

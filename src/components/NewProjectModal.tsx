@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { X, Plus, UploadCloud, Check } from 'lucide-react';
+import { X, Plus, UploadCloud, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { User } from '../server/types';
 import { Theme } from '../types/theme';
-import { WhatsAppIcon } from './AppIcons';
 import { prepareImageDataUrl } from '../utils/imageUpload';
 
 interface NewProjectModalProps {
@@ -27,7 +26,7 @@ interface NewProjectModalProps {
   }) => void;
 }
 
-// Authentic Lumina Dynamics preset vector asset (Lawsuit-free original creative)
+// Clean preset vector asset when user tests with a sample design
 const RAW_LUMINA_LOGO_SVG = `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 750" width="1100" height="750">
   <defs>
@@ -70,7 +69,6 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   theme = 'light',
   onCreateProject,
 }) => {
-  // Empty initial fields for designer input - not pre-filled with dummy defaults
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Brand Identity & Vector Design');
   const [clientName, setClientName] = useState('');
@@ -82,16 +80,31 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
   );
   const [brief, setBrief] = useState('');
-  const [teamMemberName, setTeamMemberName] = useState('');
-  const [teamMemberEmail, setTeamMemberEmail] = useState('');
   const [uploadedImageUrl, setUploadedImageUrl] = useState<string>('');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [sendWhatsAppOnCreate, setSendWhatsAppOnCreate] = useState(true);
 
   if (!isOpen) return null;
   const isDark = theme === 'dark';
+
+  const resetForm = () => {
+    setTitle('');
+    setCategory('Brand Identity & Vector Design');
+    setClientName('');
+    setClientEmail('');
+    setClientCompany('');
+    setClientPhone('');
+    setEscrowAmount('');
+    setDeadline(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
+    setBrief('');
+    setUploadedImageUrl('');
+    setUploadedFileName('');
+    setUploadError(null);
+    setShowMoreOptions(false);
+  };
 
   const handleFileUpload = async (file: File) => {
     setUploadError(null);
@@ -106,33 +119,14 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) {
-      return;
-    }
+    if (!title.trim()) return;
 
-    // Default to Lumina Brand Spec if designer didn't drop a file yet
     const finalUrl = uploadedImageUrl || LUMINA_LOGO_SVG;
-    const finalFileName = uploadedFileName || 'Lumina_Master_Draft_v1.0.svg';
-
+    const finalFileName = uploadedFileName || 'Design_Draft_v1.0.svg';
     const safeClientName = clientName.trim() || 'Client Reviewer';
     const safeClientEmail = clientEmail.trim() || 'client@review.workspace';
-    const parsedAmount = escrowAmount.trim() === '' ? 500000 : Math.max(0, parseFloat(escrowAmount) || 0);
-
-    const initialMembers: any[] = [
-      { id: 'tm_owner', name: 'Workspace Lead', email: 'lead@faustinastudio.ng', role: 'designer', status: 'online' }
-    ];
-    if (clientName.trim()) {
-      initialMembers.push({ id: 'tm_client', name: safeClientName, email: safeClientEmail, role: 'client', status: 'online' });
-    }
-    if (teamMemberName.trim()) {
-      initialMembers.push({
-        id: `tm_${Date.now()}`,
-        name: teamMemberName.trim(),
-        email: teamMemberEmail.trim() || 'member@faustinastudio.ng',
-        role: 'collaborator',
-        status: 'online'
-      });
-    }
+    const parsedAmount =
+      escrowAmount.trim() === '' ? 500000 : Math.max(0, parseFloat(escrowAmount) || 0);
 
     onCreateProject({
       title: title.trim(),
@@ -147,324 +141,100 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       brief: brief.trim(),
       initial_file_url: finalUrl,
       initial_file_name: finalFileName,
-      teamMembers: initialMembers,
-      team_members: initialMembers,
+      teamMembers: [],
+      team_members: [],
       auto_send_whatsapp: sendWhatsAppOnCreate && !!clientPhone.trim(),
     } as any);
 
+    resetForm();
     onClose();
   };
 
+  const inputClass = `w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border transition-colors focus:outline-none focus:ring-2 focus:ring-[#f97316]/25 focus:border-[#f97316] ${
+    isDark
+      ? 'bg-[#211812] border-[#6b4d37]/50 text-[#f8f3ee] placeholder-[#a99280] hover:border-[#9e7454]'
+      : 'bg-white border-[#8b5e3c]/35 text-[#3b2618] placeholder-[#9c8270] hover:border-[#f97316]/60'
+  }`;
+
+  const labelClass = `block text-xs font-heading font-bold mb-1.5 ${
+    isDark ? 'text-[#e8dcd2]' : 'text-[#4a301f]'
+  }`;
+
+  const hintClass = `text-[11px] font-normal ${
+    isDark ? 'text-[#a99280]' : 'text-[#8a6d59]'
+  }`;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div 
-        className={`w-full max-w-2xl border rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col transition-colors ${
-          isDark ? 'bg-[#140f0a] border-stone-800 text-[#f7f2eb]' : 'bg-[#ffffff] border-stone-200 text-[#1c1611]'
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        className={`w-full max-w-xl rounded-3xl border shadow-2xl overflow-hidden max-h-[90vh] flex flex-col transition-colors ${
+          isDark
+            ? 'bg-[#17100b] border-[#6b4d37]/50 text-[#f8f3ee]'
+            : 'bg-white border-[#8b5e3c]/40 text-[#3b2618]'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Gray-Brown Header */}
-        <div className="p-5 bg-[#3e3832] text-[#f7f5f2] border-b border-[#2d2722] flex items-center justify-between">
+        {/* Crisp Orange Accent Line */}
+        <div className="h-1 w-full bg-[#f97316] shrink-0" />
+
+        {/* Clean Header */}
+        <div
+          className={`px-6 py-4 border-b flex items-center justify-between shrink-0 ${
+            isDark ? 'bg-[#1e150f] border-[#6b4d37]/35' : 'bg-white border-[#8b5e3c]/20'
+          }`}
+        >
           <div>
-            <span className="text-[10px] font-mono font-black uppercase tracking-wider text-amber-300">
-              CanvrLab Creative Studio
-            </span>
-            <h2 className="text-lg font-heading font-black tracking-tight text-white">
-              Create New Proofing Project
+            <h2
+              className={`text-base sm:text-lg font-heading font-black tracking-tight ${
+                isDark ? 'text-[#f8f3ee]' : 'text-[#3b2618]'
+              }`}
+            >
+              Create New Project
             </h2>
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-[#bca797]' : 'text-[#7b5c46]'}`}>
+              Upload your design and fill in the essentials to start client proofing.
+            </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg border border-[#5d544b] text-stone-300 hover:text-white transition-colors cursor-pointer"
-            title="Close modal"
+            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+              isDark
+                ? 'border-[#6b4d37]/50 text-[#bca797] hover:text-white hover:border-[#f97316]'
+                : 'border-[#8b5e3c]/30 text-[#7b5c46] hover:text-[#3b2618] hover:border-[#f97316]'
+            }`}
+            aria-label="Close modal"
+            title="Close"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 flex-1">
-          
-          {/* Title & Category */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-heading font-bold mb-1 opacity-80">
-                Project Title <span className="text-rose-500">*</span>
+        {/* Simplified Form Body */}
+        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-5 flex-1">
+          {/* 1. Design Upload Zone */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className={`text-xs font-heading font-bold ${isDark ? 'text-[#e8dcd2]' : 'text-[#4a301f]'}`}>
+                Design Artwork <span className={hintClass}>(PNG, JPG, SVG, WebP)</span>
               </label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Enter project name (e.g. Okoro Ventures Rebrand)"
-                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
-                    : 'bg-white border-stone-200 text-stone-900 placeholder-[#94a3b8]'
-                }`}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-heading font-bold mb-1 opacity-80">
-                Deliverable Category
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100'
-                    : 'bg-white border-stone-200 text-stone-900'
-                }`}
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadedImageUrl(LUMINA_LOGO_SVG);
+                  setUploadedFileName('Lumina_Sample_Spec_v1.0.svg');
+                  if (!title.trim()) setTitle('Brand Identity Review');
+                  if (!escrowAmount) setEscrowAmount('100000');
+                }}
+                className="text-[11px] font-heading font-bold text-[#f97316] hover:underline cursor-pointer"
               >
-                <option value="Brand Identity & Vector Design">Brand Identity &amp; Vector Design</option>
-                <option value="Packaging & Clearspace Specification">Packaging &amp; Clearspace Specification</option>
-                <option value="UI/UX Visual Architecture">UI/UX Visual Architecture</option>
-                <option value="Spatial & 3D Deliverable">Spatial &amp; 3D Deliverable</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Client Details */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-heading font-bold opacity-80">
-                  Client Name
-                </label>
-                <span className="text-[10px] text-amber-500 font-mono font-medium">(Optional for Review)</span>
-              </div>
-              <input
-                type="text"
-                value={clientName}
-                onChange={(e) => setClientName(e.target.value)}
-                placeholder="e.g. Client reviewer name (or filled on review)"
-                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
-                    : 'bg-white border-stone-200 text-stone-900 placeholder-[#94a3b8]'
-                }`}
-              />
+                Use sample design
+              </button>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-heading font-bold opacity-80">
-                  Client Email
-                </label>
-                <span className="text-[10px] text-stone-400 font-mono">(Optional)</span>
-              </div>
-              <input
-                type="email"
-                value={clientEmail}
-                onChange={(e) => setClientEmail(e.target.value)}
-                placeholder="client@company.com (or filled on review)"
-                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
-                    : 'bg-white border-stone-200 text-stone-900 placeholder-[#94a3b8]'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-heading font-bold opacity-80">
-                  Client Company
-                </label>
-                <span className="text-[10px] text-stone-400 font-mono">(Optional)</span>
-              </div>
-              <input
-                type="text"
-                value={clientCompany}
-                onChange={(e) => setClientCompany(e.target.value)}
-                placeholder="Company or Studio (filled on review)"
-                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
-                    : 'bg-white border-stone-200 text-stone-900 placeholder-[#94a3b8]'
-                }`}
-              />
-            </div>
-          </div>
-
-          {/* WhatsApp / Phone Option */}
-          <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-950/10 dark:bg-emerald-950/20 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-heading font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                <WhatsAppIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Client WhatsApp Link Delivery</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer text-xs font-medium">
-                <input
-                  type="checkbox"
-                  checked={sendWhatsAppOnCreate}
-                  onChange={(e) => setSendWhatsAppOnCreate(e.target.checked)}
-                  className="rounded text-emerald-600 focus:ring-emerald-500"
-                />
-                <span className="opacity-80">Enable WhatsApp Dispatch</span>
-              </label>
-            </div>
-
-            <div className="relative flex items-center">
-              <span className="absolute left-3 flex items-center pointer-events-none">
-                <WhatsAppIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              </span>
-              <input
-                type="tel"
-                value={clientPhone}
-                onChange={(e) => setClientPhone(e.target.value)}
-                placeholder="+234 801 234 5678 (WhatsApp number with country code)"
-                className={`w-full pl-11 pr-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
-                    : 'bg-white border-stone-200 text-stone-900 placeholder-[#94a3b8]'
-                }`}
-              />
-            </div>
-            <p className="text-[11px] text-stone-500 dark:text-stone-400">
-              When enabled, a one-click WhatsApp message will be prepared with the cryptographic guest review link and milestone escrow details to send directly to the client.
-            </p>
-          </div>
-
-          {/* Team Collaborator Option */}
-          <div className={`p-4 rounded-2xl border space-y-2.5 ${
-            isDark ? 'bg-[#181109] border-stone-800' : 'bg-stone-50 border-stone-200'
-          }`}>
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-heading font-bold flex items-center gap-1.5 text-[#f97316]">
-                <Plus className="w-4 h-4 shrink-0" />
-                <span>Invite Team Collaborator</span>
-              </label>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-[3px] bg-amber-500/15 text-amber-500 font-bold">
-                Multi-User Workspace
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <input
-                type="text"
-                placeholder="Team member name (e.g. Jaga Kelvin)"
-                value={teamMemberName}
-                onChange={(e) => setTeamMemberName(e.target.value)}
-                className={`px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark ? 'bg-[#0f0b07] border-stone-800 text-stone-100' : 'bg-white border-stone-200 text-stone-900'
-                }`}
-              />
-              <input
-                type="email"
-                placeholder="jaga@faustinastudio.ng"
-                value={teamMemberEmail}
-                onChange={(e) => setTeamMemberEmail(e.target.value)}
-                className={`px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark ? 'bg-[#0f0b07] border-stone-800 text-stone-100' : 'bg-white border-stone-200 text-stone-900'
-                }`}
-              />
-            </div>
-            <p className="text-[10px] opacity-60">
-              Team members get full workspace access to collaborate, drop pins, and review updates in real time.
-            </p>
-          </div>
-
-          {/* Escrow Amount & Target Deadline */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-heading font-bold opacity-80">
-                  Custom Milestone Escrow Fee (₦ NGN)
-                </label>
-                <span className="text-[10px] text-emerald-500 font-mono font-medium">Custom Amount</span>
-              </div>
-              <div className="relative">
-                <span className="absolute left-3 top-2 font-mono font-bold text-xs opacity-75">
-                  ₦ NGN
-                </span>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={escrowAmount}
-                  onChange={(e) => setEscrowAmount(e.target.value)}
-                  placeholder="Enter custom fee (e.g. 250000)"
-                  className={`w-full pl-18 pr-3 py-2 rounded-xl text-xs font-mono font-black border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                    isDark
-                      ? 'bg-[#181109] border-stone-800 text-stone-100'
-                      : 'bg-white border-stone-200 text-stone-900'
-                  }`}
-                />
-              </div>
-
-              {/* Quick Preset Fee Buttons */}
-              <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                <span className="text-[10px] font-mono opacity-60">Quick amounts:</span>
-                {[
-                  { label: '₦100k', val: '100000' },
-                  { label: '₦250k', val: '250000' },
-                  { label: '₦500k', val: '500000' },
-                  { label: '₦1M', val: '1000000' },
-                  { label: '₦2.5M', val: '2500000' },
-                ].map((preset) => (
-                  <button
-                    key={preset.val}
-                    type="button"
-                    onClick={() => setEscrowAmount(preset.val)}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold transition-all border ${
-                      escrowAmount === preset.val
-                        ? 'bg-[#f97316] text-white border-[#f97316]'
-                        : isDark
-                        ? 'bg-[#1e1710] border-stone-800 text-stone-300 hover:text-white'
-                        : 'bg-stone-100 border-stone-200 text-stone-700 hover:text-stone-900'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[10px] opacity-60 mt-1">Specify any custom amount for this deliverable milestone.</p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-heading font-bold mb-1 opacity-80">
-                <span>Target Sign-off Deadline</span>
-              </label>
-              <input
-                type="date"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                className={`w-full px-3 py-2 rounded-xl text-xs font-bold border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                  isDark
-                    ? 'bg-[#181109] border-stone-800 text-stone-100'
-                    : 'bg-white border-stone-200 text-stone-900'
-                }`}
-              />
-            </div>
-          </div>
-
-          {/* Project Brief */}
-          <div>
-            <label className="block text-xs font-heading font-bold mb-1 opacity-80">
-              <span>Project Brief &amp; Scope Overview</span>
-            </label>
-            <textarea
-              rows={2}
-              value={brief}
-              onChange={(e) => setBrief(e.target.value)}
-              placeholder="Describe deliverables, color standards, optical specifications, and required client feedback."
-              className={`w-full px-3 py-2 rounded-xl text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                isDark
-                  ? 'bg-[#181109] border-stone-800 text-stone-100 placeholder-[#a89584]'
-                  : 'bg-white border-stone-200 text-stone-900 placeholder-[#94a3b8]'
-              }`}
-            />
-          </div>
-
-          {/* File Upload Stage */}
-          <div>
-            <label className="block text-xs font-heading font-bold mb-1.5 opacity-80">
-              Initial Master Deliverable Asset
-            </label>
-            
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -478,17 +248,17 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   handleFileUpload(e.dataTransfer.files[0]);
                 }
               }}
-              className={`p-5 rounded-2xl border-2 border-dashed text-center transition-all cursor-pointer ${
-                isDraggingFile
-                  ? 'border-[#f97316] bg-orange-500/10'
+              className={`rounded-2xl border-2 border-dashed p-4 transition-all cursor-pointer ${
+                isDraggingFile || uploadedImageUrl
+                  ? 'border-[#f97316] bg-[#f97316]/[0.04]'
                   : isDark
-                  ? 'border-stone-800 bg-[#181109] hover:border-stone-700'
-                  : 'border-stone-300 bg-stone-50 hover:border-stone-400'
+                  ? 'border-[#6b4d37]/60 bg-[#211812] hover:border-[#f97316]'
+                  : 'border-[#8b5e3c]/40 bg-white hover:border-[#f97316]'
               }`}
             >
               <input
                 type="file"
-                id="file-upload"
+                id="new-project-file-upload"
                 accept="image/*"
                 className="hidden"
                 onChange={(e) => {
@@ -497,17 +267,44 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   }
                 }}
               />
-              <label htmlFor="file-upload" className="cursor-pointer block">
-                <div className="flex items-center justify-center gap-2 font-heading text-sm font-bold text-[#f97316] mb-1">
-                  <UploadCloud className="w-4 h-4" />
-                  <span>Upload Design Asset</span>
+              <label htmlFor="new-project-file-upload" className="cursor-pointer flex items-center gap-4">
+                {uploadedImageUrl ? (
+                  <img
+                    src={uploadedImageUrl}
+                    alt="Uploaded design preview"
+                    className={`w-14 h-14 rounded-xl object-cover border shrink-0 ${
+                      isDark ? 'border-[#6b4d37]/60 bg-[#17100b]' : 'border-[#8b5e3c]/30 bg-white'
+                    }`}
+                  />
+                ) : (
+                  <div
+                    className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isDark
+                        ? 'border-[#f97316]/50 bg-[#17100b] text-[#f97316]'
+                        : 'border-[#f97316]/50 bg-white text-[#f97316]'
+                    }`}
+                  >
+                    <UploadCloud className="w-5 h-5" />
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-heading font-bold flex items-center gap-1.5">
+                    {uploadedFileName ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
+                        <span className="truncate">{uploadedFileName}</span>
+                      </>
+                    ) : (
+                      <span>Click to upload or drag and drop your design</span>
+                    )}
+                  </div>
+                  <p className={`text-[11px] mt-0.5 ${isDark ? 'text-[#a99280]' : 'text-[#8a6d59]'}`}>
+                    {uploadedFileName
+                      ? 'Click or drop another file to replace it'
+                      : 'Clients will be able to place pins directly on this artwork'}
+                  </p>
                 </div>
-                <p className="text-xs font-bold">
-                  {uploadedFileName ? `Attached: ${uploadedFileName}` : 'Drag & drop your design file or browse'}
-                </p>
-                <p className="text-[11px] opacity-60 mt-0.5 font-mono">
-                  High-res SVG, PNG, WebP supported for coordinate pushpin placement
-                </p>
               </label>
             </div>
             {uploadError && (
@@ -515,53 +312,247 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             )}
           </div>
 
-          {/* Quick Preset: Lumina Brand Identity */}
-          <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+          {/* 2. Project Name & Category */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="np-title" className={labelClass}>
+                Project Name <span className="text-[#f97316]">*</span>
+              </label>
+              <input
+                id="np-title"
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Okoro Ventures Rebrand"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="np-category" className={labelClass}>
+                Category
+              </label>
+              <select
+                id="np-category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className={inputClass}
+              >
+                <option value="Brand Identity & Vector Design">Brand Identity &amp; Logo</option>
+                <option value="Packaging & Clearspace Specification">Packaging Design</option>
+                <option value="UI/UX Visual Architecture">UI / Web Design</option>
+                <option value="Spatial & 3D Deliverable">3D &amp; Illustration</option>
+              </select>
+            </div>
+          </div>
+
+          {/* 3. Milestone Fee & Due Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="np-fee" className={labelClass}>
+                Project Fee (₦ NGN)
+              </label>
+              <div className="relative">
+                <span
+                  className={`absolute left-3.5 top-1/2 -translate-y-1/2 font-mono font-bold text-xs ${
+                    isDark ? 'text-[#cba88d]' : 'text-[#6e4a32]'
+                  }`}
+                >
+                  ₦
+                </span>
+                <input
+                  id="np-fee"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={escrowAmount}
+                  onChange={(e) => setEscrowAmount(e.target.value)}
+                  placeholder="250000"
+                  className={`${inputClass} pl-8 font-mono font-bold tabular-nums`}
+                />
+              </div>
+              <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                {[
+                  { label: '₦100k', val: '100000' },
+                  { label: '₦250k', val: '250000' },
+                  { label: '₦500k', val: '500000' },
+                  { label: '₦1M', val: '1000000' },
+                ].map((preset) => (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => setEscrowAmount(preset.val)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                      escrowAmount === preset.val
+                        ? 'bg-[#f97316] border-[#f97316] text-white'
+                        : isDark
+                        ? 'bg-[#211812] border-[#6b4d37]/50 text-[#e8dcd2] hover:border-[#f97316]'
+                        : 'bg-white border-[#8b5e3c]/35 text-[#4a301f] hover:border-[#f97316] hover:text-[#ea580c]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="np-deadline" className={labelClass}>
+                Due Date
+              </label>
+              <input
+                id="np-deadline"
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          {/* 4. Client Name & Email */}
+          <div
+            className={`pt-4 border-t grid grid-cols-1 sm:grid-cols-2 gap-4 ${
+              isDark ? 'border-[#6b4d37]/30' : 'border-[#8b5e3c]/20'
+            }`}
+          >
+            <div>
+              <label htmlFor="np-client-name" className={labelClass}>
+                Client Name <span className={hintClass}>(Optional)</span>
+              </label>
+              <input
+                id="np-client-name"
+                type="text"
+                value={clientName}
+                onChange={(e) => setClientName(e.target.value)}
+                placeholder="e.g. Steven Okoro"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="np-client-email" className={labelClass}>
+                Client Email <span className={hintClass}>(Optional)</span>
+              </label>
+              <input
+                id="np-client-email"
+                type="email"
+                value={clientEmail}
+                onChange={(e) => setClientEmail(e.target.value)}
+                placeholder="client@company.com"
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          {/* 5. Short Brief / Notes */}
+          <div>
+            <label htmlFor="np-brief" className={labelClass}>
+              Notes for Client <span className={hintClass}>(Optional)</span>
+            </label>
+            <textarea
+              id="np-brief"
+              rows={2}
+              value={brief}
+              onChange={(e) => setBrief(e.target.value)}
+              placeholder="What should the client pay attention to during review?"
+              className={`${inputClass} resize-none`}
+            />
+          </div>
+
+          {/* Optional Extra Client Details (WhatsApp & Company) */}
+          <div>
             <button
               type="button"
-              onClick={() => {
-                setTitle('Lumina Dynamics - Visual Identity & Master Vector System');
-                setCategory('Brand Identity & Vector Design');
-                setClientName('Steven Okoro');
-                setClientEmail('steven@okoromedia.ng');
-                setClientCompany('Okoro Ventures & Media');
-                setClientPhone('+234 802 345 6789');
-                setUploadedImageUrl(LUMINA_LOGO_SVG);
-                setUploadedFileName('Lumina_Brand_Master_Spec_v1.0.svg');
-                setEscrowAmount('100000');
-                setBrief('Optical kerning review and clearspace verification for official Lumina vector master mark.');
-              }}
-              className="text-xs font-heading font-bold px-3.5 py-2 rounded-xl transition-all bg-stone-700 hover:bg-stone-600 text-white shadow-xs cursor-pointer"
+              onClick={() => setShowMoreOptions((prev) => !prev)}
+              className={`text-xs font-heading font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                isDark ? 'text-[#cba88d] hover:text-[#f97316]' : 'text-[#6e4a32] hover:text-[#f97316]'
+              }`}
             >
-              <span>Auto-fill Lumina Demo (₦100,000)</span>
+              {showMoreOptions ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+              <span>Add WhatsApp link or company name (optional)</span>
             </button>
-            {uploadedImageUrl && (
-              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1 font-heading">
-                <Check className="w-3.5 h-3.5" />
-                Asset Attached
-              </span>
+
+            {showMoreOptions && (
+              <div
+                className={`mt-3 p-4 rounded-2xl border grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in ${
+                  isDark
+                    ? 'bg-[#211812] border-[#6b4d37]/45'
+                    : 'bg-white border-[#8b5e3c]/30'
+                }`}
+              >
+                <div>
+                  <label htmlFor="np-company" className={labelClass}>
+                    Client Company
+                  </label>
+                  <input
+                    id="np-company"
+                    type="text"
+                    value={clientCompany}
+                    onChange={(e) => setClientCompany(e.target.value)}
+                    placeholder="Company or studio name"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="np-whatsapp" className={labelClass}>
+                    Client WhatsApp
+                  </label>
+                  <input
+                    id="np-whatsapp"
+                    type="tel"
+                    value={clientPhone}
+                    onChange={(e) => setClientPhone(e.target.value)}
+                    placeholder="+234 801 234 5678"
+                    className={inputClass}
+                  />
+                  {clientPhone.trim() && (
+                    <label className="mt-2 flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sendWhatsAppOnCreate}
+                        onChange={(e) => setSendWhatsAppOnCreate(e.target.checked)}
+                        className="accent-[#f97316]"
+                      />
+                      <span>Open WhatsApp review message after creating</span>
+                    </label>
+                  )}
+                </div>
+              </div>
             )}
           </div>
 
-          {/* Footer Actions: Warm Orange Submit Button */}
-          <div className="flex justify-end gap-3 pt-3 border-t border-stone-200 dark:border-stone-800">
+          {/* Footer Actions */}
+          <div
+            className={`flex items-center justify-end gap-3 pt-4 border-t ${
+              isDark ? 'border-[#6b4d37]/35' : 'border-[#8b5e3c]/20'
+            }`}
+          >
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-heading font-bold opacity-80 hover:opacity-100 flex items-center gap-1.5 cursor-pointer"
+              className={`px-4 py-2.5 rounded-xl text-xs font-heading font-bold border transition-colors cursor-pointer ${
+                isDark
+                  ? 'bg-[#211812] border-[#6b4d37]/50 text-[#e8dcd2] hover:border-[#f97316]'
+                  : 'bg-white border-[#8b5e3c]/35 text-[#4a301f] hover:border-[#f97316] hover:text-[#c2410c]'
+              }`}
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Cancel</span>
+              Cancel
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-2xl font-heading font-black text-xs text-white bg-[#f97316] hover:bg-[#ea580c] shadow-md transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+              className="px-5 py-2.5 rounded-xl font-heading font-black text-xs text-white bg-[#f97316] hover:bg-[#ea580c] border border-[#c2410c]/30 shadow-sm transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Create Project &amp; Setup Escrow</span>
+              <span>Create Project</span>
             </button>
           </div>
-
         </form>
       </div>
     </div>

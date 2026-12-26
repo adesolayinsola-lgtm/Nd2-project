@@ -2755,10 +2755,7 @@ var Database = class {
       });
     }
     const customMembers = data.teamMembers || data.team_members;
-    const initialTeamMembers = Array.isArray(customMembers) && customMembers.length > 0 ? customMembers : [
-      { id: "tm_owner", name: "Workspace Lead", role: "designer", status: "online" },
-      { id: "tm_client", name: data.client_name, email: data.client_email, role: "client", status: "online" }
-    ];
+    const initialTeamMembers = Array.isArray(customMembers) ? customMembers : [];
     const newProject = {
       id: projectId,
       designer_id: "usr_designer_1",

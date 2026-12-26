@@ -118,7 +118,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
   const isDark = theme === 'dark';
   const { dimensions } = useDeviceScreen();
   const [searchQuery, setSearchQuery] = useState('');
-  const [stageFilter, setStageFilter] = useState<'all' | 'awaiting_client_review' | 'approved'>('all');
+  const [stageFilter, setStageFilter] = useState<'all' | 'awaiting_client_review' | 'changes_requested' | 'approved'>('all');
   const [viewMode, setViewMode] = useState<ArrangementStyle>('grid');
   const [isActivityFeedOpen, setIsActivityFeedOpen] = useState(false);
 
@@ -136,6 +136,7 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
 
   const totalProjects = projects.length;
   const awaitingClientCount = projects.filter((p) => p.approval_stage === 'awaiting_client_review').length;
+  const revisionsRequestedCount = projects.filter((p) => p.approval_stage === 'changes_requested').length;
   const approvedCount = projects.filter((p) => p.approval_stage === 'approved').length;
   const totalEscrowLockedNaira = projects.reduce((acc, p) => acc + p.escrow_amount, 0);
 
@@ -569,6 +570,16 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                 IN REVIEW ({awaitingClientCount})
               </button>
               <button
+                onClick={() => setStageFilter('changes_requested')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap ${
+                  stageFilter === 'changes_requested'
+                    ? 'bg-[#f97316] text-white shadow-xs'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                REVISIONS ({revisionsRequestedCount})
+              </button>
+              <button
                 onClick={() => setStageFilter('approved')}
                 className={`px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap ${
                   stageFilter === 'approved'
@@ -717,30 +728,41 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                     />
                   </div>
 
-                  {/* Bottom 30%: Project Name, Client, Share Links & Open Canvas */}
+                  {/* Bottom 30%: Project Name, Client, Live Stage/Pins, Share Links & Open Canvas */}
                   <div
                     className={`w-full h-full min-h-0 px-4 sm:px-5 py-2 flex flex-col justify-center gap-1.5 overflow-hidden ${
                       isDark ? 'bg-[#140f0a]' : 'bg-white'
                     }`}
                   >
                     <div className="min-w-0">
-                      <h3
-                        onClick={() => onOpenProject(project.id)}
-                        className={`text-sm sm:text-[15px] font-heading font-black tracking-tight truncate cursor-pointer transition-colors ${
-                          isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
-                        }`}
-                        title={project.title}
-                      >
-                        {project.title}
-                      </h3>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          onClick={() => onOpenProject(project.id)}
+                          className={`text-sm sm:text-[15px] font-heading font-black tracking-tight truncate cursor-pointer transition-colors ${
+                            isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
+                          }`}
+                          title={project.title}
+                        >
+                          {project.title}
+                        </h3>
+                        <span className="shrink-0">{getStageBadge(project.approval_stage)}</span>
+                      </div>
                       <p
                         className={`text-xs truncate font-medium ${
                           isDark ? 'text-[#c7b5a3]' : 'text-stone-600'
                         }`}
-                        title={`${project.client_name}${project.client_company ? ` · ${project.client_company}` : ''}`}
+                        title={
+                          project.client_notes
+                            ? `Client note: ${project.client_notes}`
+                            : `${project.client_name}${project.client_company ? ` · ${project.client_company}` : ''}`
+                        }
                       >
                         {project.client_name}
                         {project.client_company ? ` · ${project.client_company}` : ''}
+                        {(() => {
+                          const openCount = activeAsset?.annotations?.filter((a) => !a.is_resolved).length || 0;
+                          return openCount > 0 ? ` · ${openCount} open` : '';
+                        })()}
                       </p>
                     </div>
 
@@ -846,17 +868,29 @@ export const FreelancerDashboard: React.FC<FreelancerDashboardProps> = ({
                   {/* Collage Details & Action Toolbar */}
                   <div className="p-4 sm:p-5 space-y-3">
                     <div>
-                      <h3
-                        onClick={() => onOpenProject(project.id)}
-                        className={`text-base font-heading font-black cursor-pointer truncate transition-colors ${
-                          isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
-                        }`}
-                      >
-                        {project.title}
-                      </h3>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          onClick={() => onOpenProject(project.id)}
+                          className={`text-base font-heading font-black cursor-pointer truncate transition-colors ${
+                            isDark ? 'text-white hover:text-[#f97316]' : 'text-stone-900 hover:text-[#f97316]'
+                          }`}
+                        >
+                          {project.title}
+                        </h3>
+                        <span className="shrink-0">{getStageBadge(project.approval_stage)}</span>
+                      </div>
                       <p className={`text-xs mt-0.5 truncate font-medium ${isDark ? 'text-[#c7b5a3]' : 'text-stone-600'}`}>
                         {project.client_name} &middot; {project.client_company}
+                        {(() => {
+                          const openCount = activeAsset?.annotations?.filter((a) => !a.is_resolved).length || 0;
+                          return openCount > 0 ? ` · ${openCount} open` : '';
+                        })()}
                       </p>
+                      {project.client_notes && (
+                        <p className="text-[11px] mt-1 truncate text-[#f97316] font-medium" title={project.client_notes}>
+                          Note: {project.client_notes}
+                        </p>
+                      )}
                     </div>
 
                     {/* Action Toolbar */}

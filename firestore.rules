@@ -106,7 +106,7 @@ service cloud.firestore {
           'clientCompany', 'clientPhone', 'clientWhatsapp', 'approvalStage',
           'escrowAmount', 'escrowStatus', 'guestToken', 'deadline', 'brief',
           'escrowTxHash', 'assetCount', 'pinCount', 'resolvedPinCount',
-          'createdAt', 'updatedAt'
+          'teamMembers', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.id == projectId &&
@@ -129,6 +129,11 @@ service cloud.firestore {
         isOptionalNum(data, 'assetCount', 0, 500) &&
         isOptionalNum(data, 'pinCount', 0, 5000) &&
         isOptionalNum(data, 'resolvedPinCount', 0, 5000) &&
+        (!('teamMembers' in data) || (
+          data.teamMembers is list &&
+          data.teamMembers.size() <= 25 &&
+          (data.teamMembers.size() == 0 || data.teamMembers[0] is map)
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -392,10 +397,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action: Update Project / Client Metadata
+          // Action: Update Project / Client Metadata & Team Members
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'category', 'clientName', 'clientEmail', 'clientCompany',
-            'clientPhone', 'clientWhatsapp', 'deadline', 'brief', 'updatedAt'
+            'clientPhone', 'clientWhatsapp', 'deadline', 'brief', 'teamMembers', 'updatedAt'
           ]) ||
           // Action: Update Review / Escrow State (locked once approved & released)
           (

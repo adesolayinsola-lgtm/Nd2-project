@@ -148,6 +148,8 @@ export interface Project {
   brief?: string;
   escrow_tx_hash?: string;
   updated_at?: string;
+  client_notes?: string;
+  client_signature?: string;
   assets: Asset[];
   escrow_transactions: EscrowTransaction[];
   team_members?: ProjectTeamMember[];

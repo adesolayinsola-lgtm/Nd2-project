@@ -47,7 +47,6 @@ import { StatusPage } from './components/StatusPage';
 import { LandingPage } from './components/LandingPage';
 import { LoginPage } from './components/LoginPage';
 import { Footer } from './components/Footer';
-import { StudioMenuDrawer } from './components/StudioMenuDrawer';
 import { AdobeExportModal } from './components/AdobeExportModal';
 import { PaywallModal } from './components/PaywallModal';
 import { realtime, OnlineUser, RealtimeEvent } from './utils/realtime';
@@ -154,7 +153,6 @@ export default function App() {
   const [showRulers, setShowRulers] = useState<boolean>(true);
 
   // Modals state
-  const [isStudioMenuOpen, setIsStudioMenuOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
@@ -189,6 +187,7 @@ export default function App() {
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [liveActivityFeed, setLiveActivityFeed] = useState<DashboardActivityEvent[]>([]);
   const projectsRef = useRef<Project[]>(projects);
+  const lastLocalMutationAtRef = useRef<number>(0);
 
   useEffect(() => {
     projectsRef.current = projects;
@@ -415,6 +414,147 @@ export default function App() {
     };
   }, [authReady, firebaseUser, appUser]);
 
+  // Real-time Firestore sync for Guest Review Portal (reflects designer updates & client saves live)
+  useEffect(() => {
+    if (!guestReviewToken) return;
+    const unsubscribe = firestoreService.subscribeToSharedReview(
+      guestReviewToken,
+      (freshProj) => {
+        setProjects([freshProj]);
+      },
+      (err) => {
+        console.warn('Guest review realtime sync notice:', err);
+      }
+    );
+    return () => unsubscribe();
+  }, [guestReviewToken]);
+
+  // Real-time Firestore sync for Designer Dashboard & Canvas (reflects client corrections instantaneously)
+  useEffect(() => {
+    if (guestReviewToken || !authReady || !firebaseUser?.uid || !firebaseUser.emailVerified) {
+      return;
+    }
+    let hasInitialBatch = false;
+    const unsubscribe = firestoreService.subscribeToUserProjects(
+      firebaseUser.uid,
+      (nextProjects) => {
+        const prevList = projectsRef.current;
+        if (hasInitialBatch) {
+          const isRecentLocal = Date.now() - lastLocalMutationAtRef.current < 1500;
+          for (const nextProj of nextProjects) {
+            const prevProj = prevList.find((p) => p.id === nextProj.id);
+            if (!prevProj) continue;
+
+            const prevPinCount = (prevProj.assets || []).reduce(
+              (acc, a) => acc + (a.annotations?.length || 0),
+              0
+            );
+            const nextPinCount = (nextProj.assets || []).reduce(
+              (acc, a) => acc + (a.annotations?.length || 0),
+              0
+            );
+            const prevCommentCount = (prevProj.assets || []).reduce(
+              (acc, a) =>
+                acc +
+                (a.annotations || []).reduce((cAcc, ann) => cAcc + (ann.comments?.length || 0), 0),
+              0
+            );
+            const nextCommentCount = (nextProj.assets || []).reduce(
+              (acc, a) =>
+                acc +
+                (a.annotations || []).reduce((cAcc, ann) => cAcc + (ann.comments?.length || 0), 0),
+              0
+            );
+
+            const stageChanged = prevProj.approval_stage !== nextProj.approval_stage;
+            const notesChanged = (prevProj.client_notes || '') !== (nextProj.client_notes || '');
+
+            if (!isRecentLocal && nextPinCount > prevPinCount) {
+              const delta = nextPinCount - prevPinCount;
+              const msg = `${nextProj.client_name || 'Client'} added ${delta} new revision marker${delta > 1 ? 's' : ''} on "${nextProj.title}".`;
+              showToast(msg, 'info', 'Live Client Feedback');
+              setLiveActivityFeed((prev) => [
+                {
+                  id: `act_pin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'pin',
+                  title: 'New Client Marker',
+                  message: msg,
+                  timestamp: 'Just now',
+                  actorName: nextProj.client_name || 'Client',
+                  projectId: nextProj.id,
+                },
+                ...prev.slice(0, 24),
+              ]);
+            } else if (!isRecentLocal && nextCommentCount > prevCommentCount) {
+              const msg = `${nextProj.client_name || 'Client'} commented on "${nextProj.title}".`;
+              showToast(msg, 'info', 'Live Comment');
+              setLiveActivityFeed((prev) => [
+                {
+                  id: `act_comm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'pin',
+                  title: 'New Comment',
+                  message: msg,
+                  timestamp: 'Just now',
+                  actorName: nextProj.client_name || 'Client',
+                  projectId: nextProj.id,
+                },
+                ...prev.slice(0, 24),
+              ]);
+            }
+
+            if (
+              !isRecentLocal &&
+              ((stageChanged && nextProj.approval_stage === 'changes_requested') ||
+                (nextProj.approval_stage === 'changes_requested' && notesChanged))
+            ) {
+              const summaryText = nextProj.client_notes
+                ? `${nextProj.client_name || 'Client'} saved corrections on "${nextProj.title}": "${nextProj.client_notes}"`
+                : `${nextProj.client_name || 'Client'} saved & sent corrections on "${nextProj.title}".`;
+              showToast(summaryText, 'warn', 'Client Corrections Saved');
+              setLiveActivityFeed((prev) => [
+                {
+                  id: `act_rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'review',
+                  title: 'Client Corrections Saved',
+                  message: summaryText,
+                  timestamp: 'Just now',
+                  actorName: nextProj.client_name || 'Client',
+                  projectId: nextProj.id,
+                },
+                ...prev.slice(0, 24),
+              ]);
+            } else if (!isRecentLocal && stageChanged && nextProj.approval_stage === 'approved') {
+              const msg = `${nextProj.client_name || 'Client'} approved "${nextProj.title}"!`;
+              showToast(msg, 'success', 'Milestone Approved');
+              setLiveActivityFeed((prev) => [
+                {
+                  id: `act_app_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  type: 'review',
+                  title: 'Milestone Approved',
+                  message: msg,
+                  timestamp: 'Just now',
+                  actorName: nextProj.client_name || 'Client',
+                  projectId: nextProj.id,
+                },
+                ...prev.slice(0, 24),
+              ]);
+            }
+          }
+        }
+        hasInitialBatch = true;
+        setProjects(nextProjects);
+        try {
+          localStorage.setItem(getProjectsCacheKey(firebaseUser.uid), JSON.stringify(nextProjects));
+        } catch {}
+      },
+      (err) => {
+        console.warn('Firestore live projects listener notice:', err);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified, guestReviewToken, showToast]);
+
   const activeAuthenticatedUser =
     isLoggedOut || localStorage.getItem('canvrlab_logged_out') === 'true'
       ? null
@@ -536,38 +676,71 @@ export default function App() {
     };
   }, []);
 
-  const handleAddTeamMember = (projectId: string, memberData: { name: string; email: string; role: string }) => {
+  const handleAddTeamMember = async (
+    projectId: string,
+    memberData: { name: string; email: string; role: string }
+  ) => {
+    const cleanName = memberData.name.trim();
+    const cleanEmail = memberData.email.trim().toLowerCase();
+    if (!cleanName || !cleanEmail) return;
+
+    const targetProject = projectsRef.current.find((p) => p.id === projectId);
+    if (!targetProject) return;
+
+    const currentMembers = Array.isArray(targetProject.teamMembers)
+      ? targetProject.teamMembers
+      : Array.isArray(targetProject.team_members)
+      ? targetProject.team_members
+      : [];
+
+    if (currentMembers.some((m: any) => m?.email && String(m.email).toLowerCase() === cleanEmail)) {
+      showToast('This team member is already added to the project.', 'info');
+      return;
+    }
+
+    if (currentMembers.length >= 25) {
+      showToast('Maximum of 25 team members per project reached.', 'warn');
+      return;
+    }
+
     const newMember = {
       id: `tm_${Date.now()}`,
-      name: memberData.name.trim(),
-      email: memberData.email.trim(),
+      name: cleanName,
+      email: cleanEmail,
       role: (memberData.role as any) || 'collaborator',
       status: 'online' as const,
-      joinedAt: new Date().toISOString(),
-      lastActiveAt: 'Active now',
+      joined_at: new Date().toISOString(),
+      last_active_at: 'Active now',
     };
 
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id === projectId) {
-          const currentMembers = p.teamMembers || p.team_members || [];
-          if (currentMembers.some((m: any) => m.email && m.email.toLowerCase() === newMember.email.toLowerCase())) {
-            return p;
-          }
-          return {
-            ...p,
-            teamMembers: [...currentMembers, newMember],
-          };
-        }
-        return p;
-      })
+    const nextMembers = [...currentMembers, newMember];
+    lastLocalMutationAtRef.current = Date.now();
+    commitProjects(
+      projectsRef.current.map((p) =>
+        p.id === projectId ? { ...p, teamMembers: nextMembers, team_members: nextMembers } : p
+      )
     );
+
+    if (firebaseUser?.emailVerified && !guestReviewToken) {
+      try {
+        const updated = await firestoreService.updateProjectTeamMembers(projectId, nextMembers);
+        commitProjects(projectsRef.current.map((p) => (p.id === updated.id ? updated : p)));
+      } catch (err: any) {
+        commitProjects(
+          projectsRef.current.map((p) =>
+            p.id === projectId ? { ...p, teamMembers: currentMembers, team_members: currentMembers } : p
+          )
+        );
+        showToast(formatFriendlyFirebaseError(err, 'Unable to save team member.'), 'warn');
+        return;
+      }
+    }
 
     setLiveActivityFeed((prev) => [
       {
         id: `act_${Date.now()}`,
         type: 'presence',
-        title: 'Team Member Invited',
+        title: 'Team Member Added',
         message: `${currentUser?.name || 'Workspace Lead'} added ${newMember.name} (${newMember.role.replace('_', ' ')}) to project team.`,
         timestamp: 'Just now',
         actorName: currentUser?.name || 'Workspace Lead',
@@ -576,7 +749,44 @@ export default function App() {
       ...prev.slice(0, 24),
     ]);
 
-    showToast(`Invited ${newMember.name} (${newMember.role.replace('_', ' ')}) to project team!`, 'success');
+    showToast(`Added ${newMember.name} (${newMember.role.replace('_', ' ')}) to project team!`, 'success');
+  };
+
+  const handleRemoveTeamMember = async (projectId: string, memberId: string) => {
+    const targetProject = projectsRef.current.find((p) => p.id === projectId);
+    if (!targetProject) return;
+
+    const currentMembers = Array.isArray(targetProject.teamMembers)
+      ? targetProject.teamMembers
+      : Array.isArray(targetProject.team_members)
+      ? targetProject.team_members
+      : [];
+
+    const removed = currentMembers.find((m: any) => m?.id === memberId);
+    const nextMembers = currentMembers.filter((m: any) => m?.id !== memberId);
+    lastLocalMutationAtRef.current = Date.now();
+    commitProjects(
+      projectsRef.current.map((p) =>
+        p.id === projectId ? { ...p, teamMembers: nextMembers, team_members: nextMembers } : p
+      )
+    );
+
+    if (firebaseUser?.emailVerified && !guestReviewToken) {
+      try {
+        const updated = await firestoreService.updateProjectTeamMembers(projectId, nextMembers);
+        commitProjects(projectsRef.current.map((p) => (p.id === updated.id ? updated : p)));
+      } catch (err: any) {
+        commitProjects(
+          projectsRef.current.map((p) =>
+            p.id === projectId ? { ...p, teamMembers: currentMembers, team_members: currentMembers } : p
+          )
+        );
+        showToast(formatFriendlyFirebaseError(err, 'Unable to remove team member.'), 'warn');
+        return;
+      }
+    }
+
+    showToast(`Removed ${removed?.name || 'team member'} from project.`, 'info');
   };
 
   const handleRoleChange = (role: Role) => {
@@ -898,6 +1108,7 @@ export default function App() {
   // Linear Version Ingestion
   const handleSaveNewVersion = async (fileUrl: string, fileName: string, changelog: string) => {
     if (!activeProject) return;
+    lastLocalMutationAtRef.current = Date.now();
     if (guestReviewToken) {
       showToast('Only the studio designer can upload new versions.', 'info');
       return;
@@ -959,6 +1170,7 @@ export default function App() {
     }
   ) => {
     if (!activeProject) return null;
+    lastLocalMutationAtRef.current = Date.now();
     if (guestReviewToken) {
       try {
         const updatedProj = await firestoreService.submitGuestReviewPin(guestReviewToken, assetId, {
@@ -1054,6 +1266,7 @@ export default function App() {
   // Add Comment
   const handleAddComment = async (pinId: string, message: string) => {
     if (!activeProject) return;
+    lastLocalMutationAtRef.current = Date.now();
     if (guestReviewToken) {
       try {
         const updatedProj = await firestoreService.submitGuestComment(guestReviewToken, pinId, {
@@ -1133,6 +1346,7 @@ export default function App() {
   // Request Revisions
   const handleRequestRevisions = async () => {
     if (!activeProject) return;
+    lastLocalMutationAtRef.current = Date.now();
     if (guestReviewToken) {
       try {
         const updated = await firestoreService.submitGuestRevisionRequest(guestReviewToken);
@@ -1156,7 +1370,134 @@ export default function App() {
     }
   };
 
-  // Formal Escrow Release & Milestone Approval (Nigerian Naira ₦)
+  // Save & Send All Client Corrections (flushes optional draft pin + summary note, syncs live)
+  const handleSaveClientCorrections = async (payload: {
+    summaryNote?: string;
+    pendingPin?: {
+      assetId: string;
+      markup_type: MarkupType;
+      coord_x: number;
+      coord_y: number;
+      box_width?: number;
+      box_height?: number;
+      freehand_path?: string;
+      category: PinCategory;
+      priority: PinPriority;
+      created_by: string;
+      initial_message: string;
+    };
+  }) => {
+    if (!activeProject) return;
+    lastLocalMutationAtRef.current = Date.now();
+
+    if (guestReviewToken) {
+      try {
+        const updated = await firestoreService.submitGuestBatchCorrections(guestReviewToken, {
+          summary_note: payload.summaryNote,
+          reviewer_name: activeProject.client_name,
+          pending_pin: payload.pendingPin,
+        });
+        setProjects([updated]);
+        showToast('All corrections saved and synced to the designer dashboard in real time!', 'success');
+      } catch (err: any) {
+        showToast(formatFriendlyFirebaseError(err, 'Unable to save corrections.'), 'warn');
+      }
+      return;
+    }
+
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to save corrections.', 'warn');
+      return;
+    }
+
+    try {
+      if (payload.pendingPin) {
+        await firestoreService.createAnnotation(activeProject.id, payload.pendingPin.assetId, {
+          ...payload.pendingPin,
+          is_client: true,
+        });
+      }
+      const updated = await firestoreService.saveClientCorrectionsToProject(activeProject.id, {
+        summary_note: payload.summaryNote,
+        reviewer_name: currentUser?.name || activeProject.client_name,
+      });
+      commitProjects(projectsRef.current.map((p) => (p.id === updated.id ? updated : p)));
+      setLiveActivityFeed((prev) => [
+        {
+          id: `act_save_${Date.now()}`,
+          type: 'review',
+          title: 'Client Corrections Saved',
+          message: payload.summaryNote
+            ? `Saved corrections on "${updated.title}": "${payload.summaryNote}"`
+            : `Saved all corrections on "${updated.title}".`,
+          timestamp: 'Just now',
+          actorName: currentUser?.name || updated.client_name,
+          projectId: updated.id,
+        },
+        ...prev.slice(0, 24),
+      ]);
+      showToast('All corrections saved & synced to your Designer Dashboard!', 'success');
+    } catch (err: any) {
+      showToast(formatFriendlyFirebaseError(err, 'Unable to save corrections.'), 'warn');
+    }
+  };
+
+  // Designer Save & Submit (saves open notes/pins, updates client review portal & dashboard in real time)
+  const handleDesignerSaveAndSubmit = async (payload?: {
+    pendingPin?: {
+      assetId: string;
+      markup_type: MarkupType;
+      coord_x: number;
+      coord_y: number;
+      box_width?: number;
+      box_height?: number;
+      freehand_path?: string;
+      category: PinCategory;
+      priority: PinPriority;
+      created_by: string;
+      initial_message: string;
+    };
+  }) => {
+    if (!activeProject || guestReviewToken) return;
+    lastLocalMutationAtRef.current = Date.now();
+
+    if (!firebaseUser?.emailVerified) {
+      showToast('Verify your email or sign in with Google to save and submit work.', 'warn');
+      return;
+    }
+
+    try {
+      if (payload?.pendingPin) {
+        await firestoreService.createAnnotation(activeProject.id, payload.pendingPin.assetId, {
+          ...payload.pendingPin,
+          is_client: false,
+        });
+      }
+
+      const updated = await firestoreService.saveAndSubmitDesignerWork(
+        activeProject.id,
+        currentUser?.name || designerUser.name
+      );
+      commitProjects(projectsRef.current.map((p) => (p.id === updated.id ? updated : p)));
+      setLiveActivityFeed((prev) => [
+        {
+          id: `act_submit_${Date.now()}`,
+          type: 'version',
+          title: 'Deliverable Saved & Submitted',
+          message: `Saved and submitted updates on "${updated.title}" for client review.`,
+          timestamp: 'Just now',
+          actorName: currentUser?.name || designerUser.name,
+          projectId: updated.id,
+        },
+        ...prev.slice(0, 24),
+      ]);
+      showToast('Work saved and submitted for client review!', 'success');
+    } catch (err: any) {
+      showToast(formatFriendlyFirebaseError(err, 'Unable to save and submit work.'), 'warn');
+    }
+  };
+
+  // Formal Escrow Release & Milestone Approval (Client Only - Nigerian Naira ₦)
   const handleConfirmApproval = async (
     signature: string,
     notes: string,
@@ -1167,6 +1508,11 @@ export default function App() {
     }
   ) => {
     if (!activeProject) return;
+    if (!guestReviewToken && currentRole !== 'client') {
+      showToast('Only the client can approve deliverables and release escrow.', 'warn');
+      return;
+    }
+    lastLocalMutationAtRef.current = Date.now();
     if (guestReviewToken) {
       try {
         const updated = await firestoreService.submitGuestApproval(guestReviewToken, {
@@ -1335,8 +1681,6 @@ export default function App() {
           isLoggedOut={isLoggedOut}
           onRoleChange={handleRoleChange}
           onOpenProfileModal={() => setIsProfileModalOpen(true)}
-          onOpenStudioMenu={() => setIsStudioMenuOpen((prev) => !prev)}
-          isStudioMenuOpen={isStudioMenuOpen}
           onOpenHelp={() => setIsHelpModalOpen(true)}
           projects={projects}
           activeProject={activeProject}
@@ -1435,14 +1779,21 @@ export default function App() {
             onUpdateAnnotationStatus={handleUpdateAnnotationStatus}
             onAddComment={handleAddComment}
             onDeletePin={handleDeletePin}
-            onOpenApprovalModal={() => setIsApprovalModalOpen(true)}
+            onOpenApprovalModal={() => {
+              if (currentRole === 'client') {
+                setIsApprovalModalOpen(true);
+              }
+            }}
             onRequestRevisions={handleRequestRevisions}
+            onSaveClientCorrections={handleSaveClientCorrections}
+            onDesignerSaveAndSubmit={handleDesignerSaveAndSubmit}
             onOpenCompareModal={() => setIsCompareModalOpen(true)}
             onOpenUploadVersion={() => setIsUploadVersionModalOpen(true)}
             onOpenEscrowAudit={() => setAuditProject(activeProject)}
             onCopyGuestLink={() => handleCopyGuestLink(activeProject)}
             onlineUsers={onlineUsers}
-            onAddTeamMember={handleAddTeamMember}
+            onAddTeamMember={guestReviewToken ? undefined : handleAddTeamMember}
+            onRemoveTeamMember={guestReviewToken ? undefined : handleRemoveTeamMember}
             planTier={currentPlan}
             onOpenAdobeExport={
               guestReviewToken
@@ -1698,19 +2049,6 @@ export default function App() {
         />
       )}
 
-      {/* 3-Dash Studio Menu Drawer */}
-      <StudioMenuDrawer
-        isOpen={isStudioMenuOpen}
-        onClose={() => setIsStudioMenuOpen(false)}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        currentRole={currentRole}
-        onSelectRole={handleRoleChange}
-        onNavigate={handleNavigate}
-        activeView={currentView}
-        onOpenHelp={() => setIsHelpModalOpen(true)}
-      />
-
       {/* Profile & Account Drawer / Auth Modal */}
       <ProfileSettingsModal
         isOpen={isProfileModalOpen}
@@ -1753,8 +2091,8 @@ export default function App() {
         onCreateProject={handleCreateProject}
       />
 
-      {/* Client Approval & Escrow Release Modal */}
-      {activeProject && (
+      {/* Client Approval & Escrow Release Modal (Client Only) */}
+      {activeProject && currentRole === 'client' && (
         <ClientApprovalModal
           isOpen={isApprovalModalOpen}
           onClose={() => setIsApprovalModalOpen(false)}

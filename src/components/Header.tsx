@@ -38,8 +38,6 @@ interface HeaderProps {
   theme: Theme;
   onToggleTheme: () => void;
   onOpenProfileModal: () => void;
-  onOpenStudioMenu: () => void;
-  isStudioMenuOpen?: boolean;
   onOpenHelp?: () => void;
   onGoToDashboard: () => void;
   onNavigate?: (view: AppView) => void;
@@ -62,8 +60,6 @@ export const Header: React.FC<HeaderProps> = ({
   theme,
   onToggleTheme,
   onOpenProfileModal,
-  onOpenStudioMenu,
-  isStudioMenuOpen = false,
   onOpenHelp,
   onGoToDashboard,
   onNavigate,
@@ -297,44 +293,8 @@ export const Header: React.FC<HeaderProps> = ({
           className="w-full flex items-center justify-between gap-2 sm:gap-4"
         >
         
-        {/* Left Side: Menu Trigger, Brand Wordmark, Project Switcher & Navigation Tabs */}
+        {/* Left Side: Brand Wordmark, Project Switcher & Navigation Tabs */}
         <div className="flex items-center gap-2.5 sm:gap-4 lg:gap-5 shrink-0 min-w-0">
-          
-          {/* Studio Menu Drawer Trigger */}
-          <button
-            onClick={onOpenStudioMenu}
-            className={`w-10 h-10 rounded-xl transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-              isStudioMenuOpen
-                ? 'bg-[#f97316] text-white shadow-xs'
-                : isDark ? 'hover:bg-[#524941] text-[#f5efe8]' : 'hover:bg-stone-100 text-stone-800'
-            }`}
-            aria-label={isStudioMenuOpen ? 'Close menu' : 'Open studio menu'}
-            title={isStudioMenuOpen ? 'Close menu' : 'Open studio menu'}
-          >
-            <span className="relative w-4.5 h-4.5 flex items-center justify-center">
-              <span
-                className={`absolute left-0 h-[2px] rounded-full bg-current transition-all duration-300 ease-out origin-left ${
-                  isStudioMenuOpen
-                    ? 'top-[9px] w-2.5 rotate-[-45deg]'
-                    : 'top-[4px] w-4.5 rotate-0'
-                }`}
-              />
-              <span
-                className={`absolute left-0 h-[2px] rounded-full bg-current transition-all duration-300 ease-out ${
-                  isStudioMenuOpen
-                    ? 'top-[9px] w-4.5 opacity-0'
-                    : 'top-[9px] w-4.5 opacity-100'
-                }`}
-              />
-              <span
-                className={`absolute left-0 h-[2px] rounded-full bg-current transition-all duration-300 ease-out origin-left ${
-                  isStudioMenuOpen
-                    ? 'top-[9px] w-2.5 rotate-[45deg]'
-                    : 'top-[14px] w-4.5 rotate-0'
-                }`}
-              />
-            </span>
-          </button>
 
           {/* Brand Wordmark: Canvr is black on white background, white in dark mode */}
           <button

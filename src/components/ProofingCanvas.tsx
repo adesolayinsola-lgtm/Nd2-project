@@ -32,6 +32,7 @@ import {
   Users,
   UserPlus,
   Download,
+  Save,
 } from 'lucide-react';
 import { 
   Project, 
@@ -78,6 +79,37 @@ interface ProofingCanvasProps {
   onDeletePin: (pinId: string) => void;
   onOpenApprovalModal: () => void;
   onRequestRevisions: () => void;
+  onSaveClientCorrections?: (payload: {
+    summaryNote?: string;
+    pendingPin?: {
+      assetId: string;
+      markup_type: MarkupType;
+      coord_x: number;
+      coord_y: number;
+      box_width?: number;
+      box_height?: number;
+      freehand_path?: string;
+      category: PinCategory;
+      priority: PinPriority;
+      created_by: string;
+      initial_message: string;
+    };
+  }) => Promise<void>;
+  onDesignerSaveAndSubmit?: (payload?: {
+    pendingPin?: {
+      assetId: string;
+      markup_type: MarkupType;
+      coord_x: number;
+      coord_y: number;
+      box_width?: number;
+      box_height?: number;
+      freehand_path?: string;
+      category: PinCategory;
+      priority: PinPriority;
+      created_by: string;
+      initial_message: string;
+    };
+  }) => Promise<void>;
   onOpenCompareModal: () => void;
   onOpenUploadVersion: () => void;
   onOpenEscrowAudit?: () => void;
@@ -86,6 +118,7 @@ interface ProofingCanvasProps {
   watermarkPattern?: string;
   onlineUsers?: any[];
   onAddTeamMember?: (projectId: string, memberData: { name: string; email: string; role: string }) => void;
+  onRemoveTeamMember?: (projectId: string, memberId: string) => void;
   planTier?: PlanTier;
   onOpenAdobeExport?: () => void;
   onRequestUpgrade?: (reason: string) => void;
@@ -105,6 +138,8 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   onDeletePin,
   onOpenApprovalModal,
   onRequestRevisions,
+  onSaveClientCorrections,
+  onDesignerSaveAndSubmit,
   onOpenCompareModal,
   onOpenUploadVersion,
   onOpenEscrowAudit,
@@ -113,6 +148,7 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   watermarkPattern = 'diagonal-grid',
   onlineUsers = [],
   onAddTeamMember,
+  onRemoveTeamMember,
   planTier = 'starter',
   onOpenAdobeExport,
   onRequestUpgrade,
@@ -179,6 +215,8 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   const [isPeekingOnion, setIsPeekingOnion] = useState<boolean>(false);
 
   const projectAssets: Asset[] = Array.isArray(project.assets) ? project.assets : [];
+  const rawTeamMembers = (project as any).teamMembers || (project as any).team_members;
+  const teamMembersList: any[] = Array.isArray(rawTeamMembers) ? rawTeamMembers : [];
   const otherAssetVersions: Asset[] = projectAssets.filter((a) => a.id !== activeAsset?.id);
   const activeOnionAssets: Asset[] = otherAssetVersions.filter((a) => selectedOnionAssetIds.includes(a.id));
 
@@ -229,9 +267,15 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false);
   const [isProjectDetailsOpen, setIsProjectDetailsOpen] = useState(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
+  const [isSaveCorrectionsOpen, setIsSaveCorrectionsOpen] = useState(false);
+  const [correctionSummaryNote, setCorrectionSummaryNote] = useState(project.client_notes || '');
+  const [isSavingCorrections, setIsSavingCorrections] = useState(false);
+  const [correctionsJustSaved, setCorrectionsJustSaved] = useState(false);
+  const [isSavingDesignerWork, setIsSavingDesignerWork] = useState(false);
+  const [designerJustSubmitted, setDesignerJustSubmitted] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberEmail, setNewMemberEmail] = useState('');
-  const [newMemberRole, setNewMemberRole] = useState<'owner' | 'lead_designer' | 'art_director' | 'copywriter' | 'client' | 'collaborator'>('collaborator');
+  const [newMemberRole, setNewMemberRole] = useState<'owner' | 'lead_designer' | 'art_director' | 'copywriter' | 'collaborator'>('collaborator');
 
   // Dimension Rulers & Sizing Grid
   const [showRulers, setShowRulers] = useState(true);
@@ -860,6 +904,121 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
     onAddComment(selectedPin.id, inlineBubbleReplyText.trim());
     setInlineBubbleReplyText('');
   };
+
+  useEffect(() => {
+    setCorrectionSummaryNote(project.client_notes || '');
+  }, [project.id, project.client_notes]);
+
+  const handleOpenSaveCorrections = () => {
+    setCorrectionSummaryNote(project.client_notes || '');
+    setIsSaveCorrectionsOpen(true);
+  };
+
+  const handleConfirmSaveCorrections = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (isSavingCorrections) return;
+    setIsSavingCorrections(true);
+    try {
+      // Flush any pending inline bubble reply
+      if (selectedPin && inlineBubbleReplyText.trim()) {
+        await Promise.resolve(onAddComment(selectedPin.id, inlineBubbleReplyText.trim()));
+        setInlineBubbleReplyText('');
+      }
+
+      const pendingPinPayload =
+        pendingCoords && pendingText.trim() && activeAsset
+          ? {
+              assetId: activeAsset.id,
+              markup_type: (pendingCoords.boxWidth
+                ? 'box'
+                : pendingCoords.freehandPath
+                ? 'freehand'
+                : 'pin') as MarkupType,
+              coord_x: pendingCoords.x,
+              coord_y: pendingCoords.y,
+              box_width: pendingCoords.boxWidth,
+              box_height: pendingCoords.boxHeight,
+              freehand_path: pendingCoords.freehandPath,
+              category: pendingCategory,
+              priority: pendingPriority,
+              created_by: currentUser.name,
+              initial_message: pendingText.trim(),
+            }
+          : undefined;
+
+      if (onSaveClientCorrections) {
+        await onSaveClientCorrections({
+          summaryNote: correctionSummaryNote.trim() || undefined,
+          pendingPin: pendingPinPayload,
+        });
+      } else {
+        if (pendingPinPayload) {
+          await onCreatePin(pendingPinPayload.assetId, pendingPinPayload);
+        }
+        await Promise.resolve(onRequestRevisions());
+      }
+
+      if (pendingPinPayload) {
+        setPendingCoords(null);
+        setPendingText('');
+        setPopoverOffset({ x: 0, y: 0 });
+      }
+      setIsSaveCorrectionsOpen(false);
+      setCorrectionsJustSaved(true);
+      setTimeout(() => setCorrectionsJustSaved(false), 3200);
+    } finally {
+      setIsSavingCorrections(false);
+    }
+  };
+
+  const handleDesignerSaveAndSubmit = async () => {
+    if (isSavingDesignerWork) return;
+    setIsSavingDesignerWork(true);
+    try {
+      if (selectedPin && inlineBubbleReplyText.trim()) {
+        await Promise.resolve(onAddComment(selectedPin.id, inlineBubbleReplyText.trim()));
+        setInlineBubbleReplyText('');
+      }
+
+      const pendingPinPayload =
+        pendingCoords && pendingText.trim() && activeAsset
+          ? {
+              assetId: activeAsset.id,
+              markup_type: (pendingCoords.boxWidth
+                ? 'box'
+                : pendingCoords.freehandPath
+                ? 'freehand'
+                : 'pin') as MarkupType,
+              coord_x: pendingCoords.x,
+              coord_y: pendingCoords.y,
+              box_width: pendingCoords.boxWidth,
+              box_height: pendingCoords.boxHeight,
+              freehand_path: pendingCoords.freehandPath,
+              category: pendingCategory,
+              priority: pendingPriority,
+              created_by: currentUser.name,
+              initial_message: pendingText.trim(),
+            }
+          : undefined;
+
+      if (onDesignerSaveAndSubmit) {
+        await onDesignerSaveAndSubmit({ pendingPin: pendingPinPayload });
+      } else if (pendingPinPayload) {
+        await onCreatePin(pendingPinPayload.assetId, pendingPinPayload);
+      }
+
+      if (pendingPinPayload) {
+        setPendingCoords(null);
+        setPendingText('');
+        setPopoverOffset({ x: 0, y: 0 });
+      }
+      setDesignerJustSubmitted(true);
+      setTimeout(() => setDesignerJustSubmitted(false), 3200);
+    } finally {
+      setIsSavingDesignerWork(false);
+    }
+  };
+
   const isApproved = project.approval_stage === 'approved';
   const resolvedCount = allAnnotations.filter((a) => a.is_resolved).length;
   const unresolvedCount = allAnnotations.filter((a) => !a.is_resolved).length;
@@ -984,22 +1143,32 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
               <span className="text-[10px] opacity-70">{isProjectDetailsOpen ? '▲' : '▼'}</span>
             </button>
 
-            {/* Team Members & Presence Button */}
+            {/* Team Members Button */}
             <button
               onClick={() => setIsTeamModalOpen(true)}
               className="hidden sm:flex px-2.5 py-1 rounded-xl border border-[#554c43] bg-[#221d18] text-stone-200 hover:text-white hover:bg-[#2d2722] text-xs font-heading font-bold items-center gap-1.5 transition-all cursor-pointer shadow-xs shrink-0"
-              title="Manage Team Members & Active Presence"
+              title="Manage Project Team Members"
             >
-              <div className="flex -space-x-1.5 items-center">
-                <div className="w-5 h-5 rounded-full bg-[#f97316] text-white flex items-center justify-center text-[10px] font-black ring-1 ring-black">
-                  {currentUser.name ? currentUser.name.charAt(0) : 'U'}
-                </div>
-                <div className="w-5 h-5 rounded-full bg-[#0284c7] text-white flex items-center justify-center text-[10px] font-black ring-1 ring-black">
-                  {project.client_name ? project.client_name.charAt(0) : 'C'}
-                </div>
-              </div>
-              <span className="hidden lg:inline">Team</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Live collaborators active" />
+              {teamMembersList.length > 0 ? (
+                <>
+                  <div className="flex -space-x-1.5 items-center">
+                    {teamMembersList.slice(0, 3).map((member: any, idx: number) => (
+                      <div
+                        key={member.id || member.email || idx}
+                        className="w-5 h-5 rounded-full bg-[#f97316] text-white flex items-center justify-center text-[10px] font-black ring-1 ring-black"
+                      >
+                        {member.name ? String(member.name).charAt(0).toUpperCase() : 'M'}
+                      </div>
+                    ))}
+                  </div>
+                  <span className="hidden lg:inline">Team ({teamMembersList.length})</span>
+                </>
+              ) : (
+                <>
+                  <Users className="w-3.5 h-3.5 text-stone-300" />
+                  <span className="hidden lg:inline">Team</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -1028,39 +1197,90 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
             </button>
           )}
 
-          {/* Approve Button */}
-          <button
-            onClick={onOpenApprovalModal}
-            disabled={isApproved}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-white text-xs font-heading font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer shrink-0 ${
-              isApproved
-                ? 'bg-emerald-700 opacity-90 cursor-default'
-                : 'bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/40'
-            }`}
-            title="Approve deliverable"
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{isApproved ? 'Approved ✓' : isSmallMobile ? 'OK' : 'Approve'}</span>
-          </button>
-
-          {/* Client Revision / Share (Icon only for Share to minimize space) */}
+          {/* Client-only Approve Button & Save Corrections vs Designer Save & Submit + Share */}
           {currentRole === 'client' ? (
-            <button
-              onClick={onRequestRevisions}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl border border-rose-900/60 bg-rose-950/60 text-rose-300 hover:bg-rose-900/80 text-xs font-heading font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
-              title="Request Changes"
-            >
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Request Changes</span>
-            </button>
+            <>
+              <button
+                onClick={onOpenApprovalModal}
+                disabled={isApproved}
+                className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-white text-xs font-heading font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer shrink-0 ${
+                  isApproved
+                    ? 'bg-emerald-700 opacity-90 cursor-default'
+                    : 'bg-emerald-600 hover:bg-emerald-500 ring-2 ring-emerald-400/40'
+                }`}
+                title="Approve deliverable"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{isApproved ? 'Approved ✓' : isSmallMobile ? 'OK' : 'Approve'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenSaveCorrections}
+                disabled={isApproved || isSavingCorrections}
+                className={`px-2.5 sm:px-3.5 py-1.5 rounded-xl text-white text-xs font-heading font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer shrink-0 disabled:opacity-50 ${
+                  correctionsJustSaved
+                    ? 'bg-emerald-600'
+                    : 'bg-[#f97316] hover:bg-[#ea580c]'
+                }`}
+                title="Save all corrections and update the designer dashboard in real time"
+              >
+                {correctionsJustSaved ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isSmallMobile ? 'Saved' : 'Corrections Saved'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {isSmallMobile
+                        ? `Save (${unresolvedCount + (pendingCoords && pendingText.trim() ? 1 : 0)})`
+                        : `Save Corrections${unresolvedCount + (pendingCoords && pendingText.trim() ? 1 : 0) > 0 ? ` (${unresolvedCount + (pendingCoords && pendingText.trim() ? 1 : 0)})` : ''}`}
+                    </span>
+                  </>
+                )}
+              </button>
+            </>
           ) : (
-            <button
-              onClick={onCopyGuestLink}
-              className="w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-95 bg-[#f97316] hover:bg-[#ea580c] text-white shadow-xs cursor-pointer shrink-0"
-              title="Publish & copy client review link"
-            >
-              <Share2 className="w-4 h-4" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleDesignerSaveAndSubmit}
+                disabled={isSavingDesignerWork}
+                className={`px-2.5 sm:px-3.5 py-1.5 rounded-xl text-white text-xs font-heading font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer shrink-0 disabled:opacity-60 ${
+                  designerJustSubmitted
+                    ? 'bg-emerald-600'
+                    : 'bg-[#f97316] hover:bg-[#ea580c]'
+                }`}
+                title="Save your proofing updates and submit to the client review portal"
+              >
+                {designerJustSubmitted ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{isSmallMobile ? 'Saved' : 'Saved & Submitted'}</span>
+                  </>
+                ) : isSavingDesignerWork ? (
+                  <>
+                    <Save className="w-3.5 h-3.5 animate-pulse" />
+                    <span>{isSmallMobile ? 'Saving...' : 'Submitting...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSmallMobile ? 'Save' : 'Save & Submit'}</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                onClick={onCopyGuestLink}
+                className="w-8 h-8 rounded-xl flex items-center justify-center transition-all active:scale-95 bg-[#221d18] border border-[#554c43] hover:border-[#f97316] text-stone-200 hover:text-white shadow-xs cursor-pointer shrink-0"
+                title="Publish & copy client review link"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
+            </>
           )}
 
           {/* Feedback Drawer Toggle */}
@@ -2819,6 +3039,25 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
               )}
             </div>
 
+            {currentRole === 'client' && !isApproved && (
+              <div className="p-3.5 border-t border-black/10 dark:border-white/10 shrink-0 space-y-2">
+                <button
+                  type="button"
+                  onClick={handleOpenSaveCorrections}
+                  disabled={isSavingCorrections}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs shadow-sm transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    Save &amp; Send All Corrections ({unresolvedCount + (pendingCoords && pendingText.trim() ? 1 : 0)})
+                  </span>
+                </button>
+                <p className="text-[10px] text-center opacity-65 font-mono">
+                  Syncs all pushpins &amp; notes to the designer dashboard in real time
+                </p>
+              </div>
+            )}
+
           </div>
         )}
 
@@ -2994,157 +3233,167 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-xs font-heading font-black">
                   <span>
-                    ACTIVE TEAM MEMBERS ({(() => {
-                      const raw = (project as any).teamMembers || (project as any).team_members;
-                      return Array.isArray(raw) && raw.length > 0 ? raw.length : 1;
-                    })()})
+                    TEAM MEMBERS ({teamMembersList.length})
                   </span>
-                  <span className="text-[10px] font-mono text-emerald-500 font-bold flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    Live Presence Active
+                  <span className="text-[10px] font-mono opacity-65">
+                    {teamMembersList.length === 0 ? 'None added' : `${teamMembersList.length} added`}
                   </span>
                 </div>
 
-                <div className="space-y-2">
-                  {(() => {
-                    const raw = (project as any).teamMembers || (project as any).team_members;
-                    const membersList = Array.isArray(raw) && raw.length > 0
-                      ? raw
-                      : [
-                          { id: 'tm_owner', name: currentUser.name || 'Workspace Creator', email: currentUser.email || 'designer@studio.com', role: 'lead_designer', status: 'online' },
-                          { id: 'tm_client', name: project.client_name, email: project.client_email, role: 'client', status: 'online' }
-                        ];
-                    return membersList;
-                  })().map((member: any) => {
-                    const isOnline = member.status === 'online' || onlineUsers.some((u: any) => u.email === member.email || u.name === member.name);
-                    return (
-                      <div
-                        key={member.id || member.email}
-                        className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
-                          isDark ? 'bg-[#18130e] border-stone-800' : 'bg-stone-50 border-stone-200'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="relative">
-                            <div className="w-9 h-9 rounded-xl bg-[#f97316] text-white flex items-center justify-center font-heading font-black text-sm shadow-xs">
-                              {member.name ? member.name.charAt(0).toUpperCase() : 'M'}
+                {teamMembersList.length === 0 ? (
+                  <div
+                    className={`p-5 rounded-2xl border border-dashed text-center space-y-1.5 ${
+                      isDark ? 'bg-[#18130e] border-stone-800 text-stone-400' : 'bg-stone-50 border-stone-300 text-stone-500'
+                    }`}
+                  >
+                    <Users className="w-5 h-5 mx-auto opacity-60" />
+                    <p className="font-heading font-bold text-xs">No team members added yet</p>
+                    <p className="text-[11px]">
+                      {onAddTeamMember
+                        ? 'Add collaborators below whenever you want to include team members on this project.'
+                        : 'No extra team members have been added to this project.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {teamMembersList.map((member: any) => {
+                      const isOnline =
+                        member.status === 'online' ||
+                        onlineUsers.some((u: any) => u.email === member.email || u.name === member.name);
+                      return (
+                        <div
+                          key={member.id || member.email}
+                          className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                            isDark ? 'bg-[#18130e] border-stone-800' : 'bg-stone-50 border-stone-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-[#f97316] text-white flex items-center justify-center font-heading font-black text-sm shadow-xs shrink-0">
+                              {member.name ? String(member.name).charAt(0).toUpperCase() : 'M'}
                             </div>
-                            <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white dark:ring-black ${
-                              isOnline ? 'bg-emerald-500' : 'bg-stone-400'
-                            }`} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-heading font-bold text-xs truncate">{member.name}</span>
+                                <span className="text-[10px] font-mono font-bold uppercase text-[#f97316]">
+                                  {String(member.role || 'collaborator').replace('_', ' ')}
+                                </span>
+                              </div>
+                              <p className="text-[11px] opacity-70 truncate font-mono">{member.email}</p>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-heading font-bold text-xs truncate">{member.name}</span>
-                              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded uppercase ${
-                                member.role === 'client' ? 'bg-sky-500/20 text-sky-600 dark:text-sky-400' : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                              }`}>
-                                {member.role.replace('_', ' ')}
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              <span
+                                className={`text-[10px] font-mono font-bold block ${
+                                  isOnline ? 'text-emerald-500' : 'text-stone-400'
+                                }`}
+                              >
+                                {isOnline ? 'Online' : 'Offline'}
                               </span>
                             </div>
-                            <p className="text-[11px] opacity-70 truncate font-mono">{member.email}</p>
+                            {onRemoveTeamMember && member.id && (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveTeamMember(project.id, member.id)}
+                                className="p-1.5 rounded-lg text-stone-400 hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                                title={`Remove ${member.name}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
-
-                        <div className="text-right shrink-0">
-                          <span className={`text-[10px] font-mono font-bold block ${
-                            isOnline ? 'text-emerald-500' : 'text-stone-400'
-                          }`}>
-                            {isOnline ? '● Online' : '○ Offline'}
-                          </span>
-                          <span className="text-[9px] opacity-50 block font-mono">
-                            {member.lastActiveAt || (isOnline ? 'Active now' : 'Offline')}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Add New Team Member Form */}
-              <div className={`p-4 rounded-2xl border space-y-3 ${
-                isDark ? 'bg-[#18130e] border-stone-800' : 'bg-stone-50 border-stone-200'
-              }`}>
-                <div className="flex items-center gap-2 font-heading font-black text-xs text-[#f97316]">
-                  <UserPlus className="w-4 h-4" />
-                  <span>Invite New Team Collaborator</span>
-                </div>
+              {onAddTeamMember && (
+                <div
+                  className={`p-4 rounded-2xl border space-y-3 ${
+                    isDark ? 'bg-[#18130e] border-stone-800' : 'bg-stone-50 border-stone-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-heading font-black text-xs text-[#f97316]">
+                    <UserPlus className="w-4 h-4" />
+                    <span>Add Team Member</span>
+                  </div>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!newMemberName.trim() || !newMemberEmail.trim()) return;
-                    if (onAddTeamMember) {
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newMemberName.trim() || !newMemberEmail.trim()) return;
                       onAddTeamMember(project.id, {
                         name: newMemberName.trim(),
                         email: newMemberEmail.trim(),
                         role: newMemberRole,
                       });
-                    }
-                    setNewMemberName('');
-                    setNewMemberEmail('');
-                  }}
-                  className="space-y-3"
-                >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="text-[10px] font-mono font-bold uppercase opacity-70 block mb-1">Full Name</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Jaga Kelvin"
-                        value={newMemberName}
-                        onChange={(e) => setNewMemberName(e.target.value)}
-                        required
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                          isDark ? 'bg-[#0f0c08] border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-900'
-                        }`}
-                      />
+                      setNewMemberName('');
+                      setNewMemberEmail('');
+                    }}
+                    className="space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[10px] font-mono font-bold uppercase opacity-70 block mb-1">Full Name</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Jaga Kelvin"
+                          value={newMemberName}
+                          onChange={(e) => setNewMemberName(e.target.value)}
+                          required
+                          className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
+                            isDark ? 'bg-[#0f0c08] border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-900'
+                          }`}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-mono font-bold uppercase opacity-70 block mb-1">Email Address</label>
+                        <input
+                          type="email"
+                          placeholder="jaga@faustinastudio.ng"
+                          value={newMemberEmail}
+                          onChange={(e) => setNewMemberEmail(e.target.value)}
+                          required
+                          className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
+                            isDark ? 'bg-[#0f0c08] border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-900'
+                          }`}
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="text-[10px] font-mono font-bold uppercase opacity-70 block mb-1">Email Address</label>
-                      <input
-                        type="email"
-                        placeholder="jaga@faustinastudio.ng"
-                        value={newMemberEmail}
-                        onChange={(e) => setNewMemberEmail(e.target.value)}
-                        required
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                          isDark ? 'bg-[#0f0c08] border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-900'
-                        }`}
-                      />
-                    </div>
-                  </div>
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="w-full sm:w-1/2">
+                        <label className="text-[10px] font-mono font-bold uppercase opacity-70 block mb-1">Team Role</label>
+                        <select
+                          value={newMemberRole}
+                          onChange={(e: any) => setNewMemberRole(e.target.value)}
+                          className={`w-full px-3 py-2 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
+                            isDark ? 'bg-[#0f0c08] border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-900'
+                          }`}
+                        >
+                          <option value="collaborator">Collaborator</option>
+                          <option value="lead_designer">Lead Designer</option>
+                          <option value="art_director">Art Director</option>
+                          <option value="copywriter">Copywriter</option>
+                        </select>
+                      </div>
 
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <div className="w-full sm:w-1/2">
-                      <label className="text-[10px] font-mono font-bold uppercase opacity-70 block mb-1">Team Role</label>
-                      <select
-                        value={newMemberRole}
-                        onChange={(e: any) => setNewMemberRole(e.target.value)}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#f97316] ${
-                          isDark ? 'bg-[#0f0c08] border-stone-800 text-white' : 'bg-white border-stone-300 text-stone-900'
-                        }`}
+                      <button
+                        type="submit"
+                        className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 self-end"
                       >
-                        <option value="collaborator">Collaborator</option>
-                        <option value="lead_designer">Lead Designer</option>
-                        <option value="art_director">Art Director</option>
-                        <option value="copywriter">Copywriter</option>
-                        <option value="client">Client Reviewer</option>
-                      </select>
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Add Member</span>
+                      </button>
                     </div>
-
-                    <button
-                      type="submit"
-                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 self-end"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>+ Invite to Team</span>
-                    </button>
-                  </div>
-                </form>
-              </div>
+                  </form>
+                </div>
+              )}
 
             </div>
 
@@ -3160,6 +3409,95 @@ export const ProofingCanvas: React.FC<ProofingCanvasProps> = ({
                 Close Window
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Save & Send All Client Corrections Modal */}
+      {isSaveCorrectionsOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150 select-none"
+          onClick={() => !isSavingCorrections && setIsSaveCorrectionsOpen(false)}
+        >
+          <div
+            className={`w-full max-w-md rounded-3xl border shadow-2xl overflow-hidden ${
+              isDark ? 'bg-[#140f0a] border-stone-800 text-stone-100' : 'bg-white border-stone-200 text-stone-900'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 border-b border-black/10 dark:border-white/10 flex items-center justify-between bg-[#2e2924] text-white">
+              <div className="flex items-center gap-2.5">
+                <Send className="w-4 h-4 text-[#f97316]" />
+                <div>
+                  <h3 className="font-heading font-black text-sm text-white">
+                    Save &amp; Send Corrections
+                  </h3>
+                  <p className="text-[11px] font-mono text-stone-300">
+                    Sync review notes directly to {project.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingCorrections}
+                onClick={() => setIsSaveCorrectionsOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-stone-300 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmSaveCorrections} className="p-5 space-y-4 text-xs">
+              <div className="flex items-center justify-between border-b border-black/10 dark:border-white/10 pb-3 font-mono">
+                <span className="opacity-75">Active correction markers</span>
+                <span className="font-bold text-[#f97316]">
+                  {unresolvedCount + (pendingCoords && pendingText.trim() ? 1 : 0)} open ({allAnnotations.length + (pendingCoords && pendingText.trim() ? 1 : 0)} total)
+                </span>
+              </div>
+
+              {pendingCoords && pendingText.trim() && (
+                <div className="flex items-center gap-2 text-[11px] text-amber-500 font-medium">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>Your open draft note on the canvas will also be saved and sent.</span>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-mono font-bold uppercase tracking-wider opacity-75 block">
+                  Overall Correction Summary (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={correctionSummaryNote}
+                  onChange={(e) => setCorrectionSummaryNote(e.target.value)}
+                  placeholder="Summarize the key changes needed or add final instructions for the designer..."
+                  className={`w-full rounded-2xl p-3 text-xs font-medium border focus:outline-none focus:ring-2 focus:ring-[#f97316] select-text ${
+                    isDark
+                      ? 'bg-[#0b0907] border-stone-800 text-stone-100 placeholder-stone-500'
+                      : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                  }`}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isSavingCorrections}
+                  onClick={() => setIsSaveCorrectionsOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCorrections}
+                  className="px-5 py-2.5 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white font-heading font-bold text-xs shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{isSavingCorrections ? 'Syncing...' : 'Save & Send to Designer'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

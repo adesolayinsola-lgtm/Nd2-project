@@ -22,6 +22,8 @@ import {
   ChevronRight,
   ExternalLink,
   WifiOff,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { User, Role, Project } from '../server/types';
 import { Theme } from '../types/theme';
@@ -59,6 +61,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   designerUser,
   clientUser,
   projects = [],
+  theme = 'light',
+  onToggleTheme,
   onSelectRole,
   onUpdateProfiles,
   onAuthSuccess,
@@ -67,6 +71,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onOpenUpgrade,
   isLoggedOut = false,
 }) => {
+  const isDark = theme === 'dark';
   const {
     firebaseUser,
     signInWithGoogle,
@@ -563,7 +568,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-headline"
-        className={`w-screen max-w-md h-full shadow-2xl flex flex-col bg-white text-stone-900 border-l border-orange-500/20 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] select-none origin-right ${
+        className={`w-screen max-w-md h-full shadow-2xl flex flex-col border-l transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] select-none origin-right ${
+          isDark
+            ? 'bg-[#1a1511] text-[#f5efe8] border-[#3b322a]'
+            : 'bg-white text-stone-900 border-orange-500/20'
+        } ${
           isSlidIn ? 'translate-x-0' : 'translate-x-full'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -571,10 +580,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         {/* Warm Orange Header Accent Line */}
         <div className="h-1 w-full bg-[#f97316] shrink-0" />
 
-        {/* Top Header Bar (White with Orange accents) */}
-        <div className="px-6 py-4.5 bg-orange-500/[0.03] border-b border-orange-500/10 flex items-center justify-between shrink-0">
+        {/* Top Header Bar */}
+        <div className={`px-6 py-4.5 border-b flex items-center justify-between shrink-0 ${
+          isDark ? 'bg-[#211b16] border-[#3b322a]' : 'bg-orange-500/[0.03] border-orange-500/10'
+        }`}>
           <div>
-            <h2 id="modal-headline" className="text-sm font-semibold tracking-tight text-stone-900 flex items-center gap-2">
+            <h2 id="modal-headline" className={`text-sm font-semibold tracking-tight flex items-center gap-2 ${
+              isDark ? 'text-[#f5efe8]' : 'text-stone-900'
+            }`}>
               <span className="font-heading font-black">
                 {isAuthenticated && viewState === 'profile'
                   ? activeSubTab === 'portfolio-settings'
@@ -585,37 +598,63 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   : 'Account & Workspace'}
               </span>
             </h2>
-            <p className="text-xs text-stone-500 mt-0.5">
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>
               {isAuthenticated && viewState === 'profile'
                 ? activeSubTab === 'portfolio-settings'
                   ? 'Curate your showcase projects, biography, and portfolio view'
-                  : 'Manage your personal details and account settings'
+                  : 'Manage your personal details, theme, and account settings'
                 : authTab === 'forgot-password'
                 ? 'Request a secure email password recovery link'
                 : 'Sign in with your email credentials to access your deliverables'}
             </p>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-stone-400 hover:text-stone-900 hover:bg-orange-50 border border-transparent hover:border-orange-500/20 transition-all focus:outline-none cursor-pointer"
-            aria-label="Close drawer"
-            title="Close"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className={`p-1.5 rounded-xl border border-transparent transition-all focus:outline-none cursor-pointer ${
+                  isDark
+                    ? 'text-amber-400 hover:bg-[#2c251f] hover:border-[#493e34]'
+                    : 'text-stone-500 hover:text-stone-900 hover:bg-orange-50 hover:border-orange-500/20'
+                }`}
+                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {isDark ? <Sun className="w-4.5 h-4.5" /> : <Moon className="w-4.5 h-4.5" />}
+              </button>
+            )}
+
+            <button
+              onClick={onClose}
+              className={`p-1.5 rounded-xl border border-transparent transition-all focus:outline-none cursor-pointer ${
+                isDark
+                  ? 'text-stone-400 hover:text-[#f5efe8] hover:bg-[#2c251f] hover:border-[#493e34]'
+                  : 'text-stone-400 hover:text-stone-900 hover:bg-orange-50 hover:border-orange-500/20'
+              }`}
+              aria-label="Close drawer"
+              title="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Sub-page Navigation Tabs for Authenticated Users */}
         {isAuthenticated && viewState === 'profile' && (
           <div className="px-6 pt-3 pb-0 shrink-0">
-            <div className="p-1 rounded-xl bg-orange-500/[0.06] border border-orange-500/15 grid grid-cols-2 gap-1 text-xs font-semibold">
+            <div className={`p-1 rounded-xl border grid grid-cols-2 gap-1 text-xs font-semibold ${
+              isDark ? 'bg-[#241e19] border-[#3b322a]' : 'bg-orange-500/[0.06] border-orange-500/15'
+            }`}>
               <button
                 type="button"
                 onClick={() => setActiveSubTab('account')}
                 className={`py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeSubTab === 'account'
                     ? 'bg-[#f97316] text-white shadow-sm shadow-orange-500/30'
+                    : isDark
+                    ? 'text-stone-400 hover:text-[#f5efe8]'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
@@ -629,6 +668,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 className={`py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeSubTab === 'portfolio-settings'
                     ? 'bg-[#f97316] text-white shadow-sm shadow-orange-500/30'
+                    : isDark
+                    ? 'text-stone-400 hover:text-[#f5efe8]'
                     : 'text-stone-600 hover:text-stone-900'
                 }`}
               >
@@ -646,8 +687,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           {/* ======================================================== */}
           {isAuthenticated && viewState === 'profile' && (
             <div className="space-y-6 animate-in fade-in duration-200">
-              {/* Profile Card with Translucent White Opacity & Clean Warm Orange Accents */}
-              <div className="p-4.5 rounded-2xl bg-white border border-orange-500/20 shadow-sm flex items-center gap-4 relative overflow-hidden">
+              {/* Profile Card */}
+              <div className={`p-4.5 rounded-2xl border shadow-sm flex items-center gap-4 relative overflow-hidden ${
+                isDark ? 'bg-[#241e19] border-[#3b322a]' : 'bg-white border-orange-500/20'
+              }`}>
                 <div className="relative shrink-0">
                   {avatarUrlInput || activeUser?.avatar_url ? (
                     <img
@@ -663,14 +706,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 </div>
 
                 <div className="min-w-0 flex-1">
-                  <span className="text-sm font-bold text-stone-900 truncate block">
+                  <span className={`text-sm font-bold truncate block ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>
                     {displayName}
                   </span>
-                  <p className="text-xs text-stone-500 font-mono truncate mt-0.5">
+                  <p className={`text-xs font-mono truncate mt-0.5 ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>
                     {displayEmail}
                   </p>
                   <div className="flex items-center gap-2 mt-1 text-[11px] font-mono">
-                    <span className="text-stone-600 font-semibold">
+                    <span className={`font-semibold ${isDark ? 'text-stone-300' : 'text-stone-600'}`}>
                       Plan:{' '}
                       <strong className="text-[#f97316]">
                         {activeUser?.plan_tier === 'agency'
@@ -714,9 +757,51 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               {/* SUB-PAGE 1: Standard Account Settings */}
               {activeSubTab === 'account' && (
                 <form onSubmit={handleSaveChanges} className="space-y-4">
+                  {/* Appearance: Light & Dark Mode */}
+                  {onToggleTheme && (
+                    <div className="space-y-2">
+                      <span className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
+                        Appearance
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (theme !== 'light') onToggleTheme();
+                          }}
+                          className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                            theme === 'light'
+                              ? 'bg-[#f97316] border-[#f97316] text-white shadow-sm'
+                              : isDark
+                              ? 'bg-[#241e19] border-[#3b322a] text-stone-300 hover:bg-[#2d2620]'
+                              : 'bg-stone-50 border-stone-200 text-stone-700 hover:bg-stone-100'
+                          }`}
+                        >
+                          <Sun className="w-4 h-4" />
+                          <span>Light Mode</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (theme !== 'dark') onToggleTheme();
+                          }}
+                          className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                            theme === 'dark'
+                              ? 'bg-[#f97316] border-[#f97316] text-white shadow-sm'
+                              : 'bg-stone-50 border-stone-200 text-stone-700 hover:bg-stone-100'
+                          }`}
+                        >
+                          <Moon className="w-4 h-4" />
+                          <span>Dark Mode</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Profile Picture Uploader */}
                   <div className="space-y-2">
-                    <label className="block text-xs font-medium text-stone-700">
+                    <label className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Profile Picture
                     </label>
                     <div className="flex items-center gap-3">
@@ -731,7 +816,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={isUploadingAvatar}
-                        className="px-3.5 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-500/20 text-orange-950 text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer"
+                        className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+                          isDark
+                            ? 'bg-[#241e19] hover:bg-[#2d2620] border-[#3b322a] text-[#f5efe8]'
+                            : 'bg-orange-50 hover:bg-orange-100 border-orange-500/20 text-orange-950'
+                        }`}
                       >
                         {isUploadingAvatar ? (
                           <Loader2 className="w-4 h-4 animate-spin text-[#f97316]" />
@@ -745,13 +834,13 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setAvatarUrlInput('')}
-                          className="text-xs text-stone-400 hover:text-rose-500 transition-colors"
+                          className="text-xs text-stone-400 hover:text-rose-500 transition-colors cursor-pointer"
                         >
                           Remove
                         </button>
                       )}
                     </div>
-                    <div className="text-[11px] text-stone-500">
+                    <div className={`text-[11px] ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>
                       Or paste an image URL directly:
                     </div>
                     <input
@@ -760,13 +849,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       value={avatarUrlInput}
                       onChange={(e) => setAvatarUrlInput(e.target.value)}
                       placeholder="https://images.unsplash.com/... or https://..."
-                      className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl px-3.5 py-2 text-xs outline-none transition-colors font-mono"
+                      className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl px-3.5 py-2 text-xs outline-none transition-colors font-mono ${
+                        isDark
+                          ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                          : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                      }`}
                     />
                   </div>
 
                   {/* Full Name Field */}
                   <div className="space-y-1.5">
-                    <label htmlFor={fullNameInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={fullNameInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Full Name
                     </label>
                     <div className="relative">
@@ -777,7 +870,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={fullNameInput}
                         onChange={(e) => setFullNameInput(e.target.value)}
                         placeholder="Your full name"
-                        className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors"
+                        className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors ${
+                          isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                            : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                        }`}
                       />
                     </div>
                   </div>
@@ -785,7 +882,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   {/* Email Field (Read-only) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label htmlFor={emailInputId} className="block text-xs font-medium text-stone-700">
+                      <label htmlFor={emailInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                         Email Address
                       </label>
                       <span className="text-[10px] text-stone-400 font-mono flex items-center gap-1">
@@ -800,7 +897,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={emailValue}
                         disabled
                         readOnly
-                        className="w-full bg-stone-100 border border-stone-200 text-stone-500 rounded-xl pl-10 pr-3.5 py-2.5 text-xs font-mono cursor-not-allowed select-none"
+                        className={`w-full border rounded-xl pl-10 pr-3.5 py-2.5 text-xs font-mono cursor-not-allowed select-none ${
+                          isDark
+                            ? 'bg-[#14100d] border-[#332b24] text-stone-400'
+                            : 'bg-stone-100 border-stone-200 text-stone-500'
+                        }`}
                       />
                     </div>
                   </div>
@@ -828,7 +929,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleLogOut}
-                      className="w-full bg-stone-50 hover:bg-rose-50 text-stone-600 hover:text-rose-600 border border-stone-200 hover:border-rose-200 text-xs font-medium py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+                      className={`w-full border text-xs font-medium py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                        isDark
+                          ? 'bg-[#241e19] hover:bg-rose-950/40 text-stone-300 hover:text-rose-300 border-[#3b322a] hover:border-rose-500/40'
+                          : 'bg-stone-50 hover:bg-rose-50 text-stone-600 hover:text-rose-600 border-stone-200 hover:border-rose-200'
+                      }`}
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span>Log Out</span>
@@ -842,7 +947,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <form onSubmit={handleSaveChanges} className="space-y-5 animate-in fade-in">
                   {/* Headline / Title */}
                   <div className="space-y-1.5">
-                    <label htmlFor={headlineInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={headlineInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Professional Headline
                     </label>
                     <input
@@ -851,13 +956,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       value={headlineInput}
                       onChange={(e) => setHeadlineInput(e.target.value)}
                       placeholder="e.g. Senior Brand & Vector Systems Designer"
-                      className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl px-3.5 py-2.5 text-xs outline-none transition-colors"
+                      className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl px-3.5 py-2.5 text-xs outline-none transition-colors ${
+                        isDark
+                          ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                          : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                      }`}
                     />
                   </div>
 
                   {/* Bio / About text input */}
                   <div className="space-y-1.5">
-                    <label htmlFor={bioInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={bioInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       About Me / Biography
                     </label>
                     <textarea
@@ -866,13 +975,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       value={bioInput}
                       onChange={(e) => setBioInput(e.target.value)}
                       placeholder="Describe your design background, tools, and technical specialties..."
-                      className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl px-3.5 py-2 text-xs outline-none transition-colors resize-none leading-relaxed"
+                      className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl px-3.5 py-2 text-xs outline-none transition-colors resize-none leading-relaxed ${
+                        isDark
+                          ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                          : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                      }`}
                     />
                   </div>
 
                   {/* Custom Portfolio Statement text */}
                   <div className="space-y-1.5">
-                    <label htmlFor={statementInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={statementInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Portfolio Statement &amp; Introduction
                     </label>
                     <textarea
@@ -881,13 +994,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       value={portfolioStatement}
                       onChange={(e) => setPortfolioStatement(e.target.value)}
                       placeholder="Custom message shown to clients at the top of your portfolio..."
-                      className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl px-3.5 py-2 text-xs outline-none transition-colors resize-none leading-relaxed"
+                      className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl px-3.5 py-2 text-xs outline-none transition-colors resize-none leading-relaxed ${
+                        isDark
+                          ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                          : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                      }`}
                     />
                   </div>
 
                   {/* How User Wants Portfolio to Look (Layout style) */}
                   <div className="space-y-2">
-                    <label className="block text-xs font-medium text-stone-700 flex items-center justify-between">
+                    <label className={`block text-xs font-medium flex items-center justify-between ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       <span>Portfolio Layout Style</span>
                       <span className="text-[10px] text-[#f97316] font-mono uppercase font-bold">
                         {portfolioLayout}
@@ -906,12 +1023,16 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                           onClick={() => setPortfolioLayout(style.id as any)}
                           className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                             portfolioLayout === style.id
-                              ? 'bg-orange-50 border-[#f97316] text-[#f97316] shadow-xs'
+                              ? isDark
+                                ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316] shadow-xs'
+                                : 'bg-orange-50 border-[#f97316] text-[#f97316] shadow-xs'
+                              : isDark
+                              ? 'bg-[#241e19] border-[#3b322a] text-stone-300 hover:bg-[#2d2620]'
                               : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                           }`}
                         >
-                          <div className="font-semibold text-[11px] text-stone-900">{style.label}</div>
-                          <div className="text-[10px] text-stone-500 mt-0.5">{style.desc}</div>
+                          <div className={`font-semibold text-[11px] ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>{style.label}</div>
+                          <div className={`text-[10px] mt-0.5 ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>{style.desc}</div>
                         </button>
                       ))}
                     </div>
@@ -920,7 +1041,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   {/* Select Projects to Include in Portfolio (Only jobs the user performs) */}
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center justify-between">
-                      <label className="block text-xs font-medium text-stone-700">
+                      <label className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                         Include In Portfolio ({selectedProjectIds.length} of {userJobs.length})
                       </label>
                       <button
@@ -931,13 +1052,15 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         Select All
                       </button>
                     </div>
-                    <p className="text-[11px] text-stone-500">
+                    <p className={`text-[11px] ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>
                       Choose which of your performed deliverables appear publicly on your portfolio.
                     </p>
 
                     <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                       {userJobs.length === 0 ? (
-                        <div className="p-3 text-center text-xs text-stone-400 border border-dashed border-stone-200 rounded-xl">
+                        <div className={`p-3 text-center text-xs text-stone-400 border border-dashed rounded-xl ${
+                          isDark ? 'border-[#3b322a]' : 'border-stone-200'
+                        }`}>
                           No jobs found. Create deliverables in the studio to showcase them.
                         </div>
                       ) : (
@@ -951,7 +1074,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                               onClick={() => toggleProjectInPortfolio(proj.id)}
                               className={`p-2.5 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer ${
                                 isSelected
-                                  ? 'bg-orange-50/60 border-[#f97316]/60 text-stone-900'
+                                  ? isDark
+                                    ? 'bg-[#f97316]/15 border-[#f97316]/60 text-[#f5efe8]'
+                                    : 'bg-orange-50/60 border-[#f97316]/60 text-stone-900'
+                                  : isDark
+                                  ? 'bg-[#241e19] border-[#3b322a] text-stone-300 hover:bg-[#2d2620]'
                                   : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
                               }`}
                             >
@@ -960,18 +1087,20 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                                   <img
                                     src={asset.preview_url}
                                     alt={proj.title}
-                                    className="w-8 h-8 rounded-lg object-cover shrink-0 border border-stone-200"
+                                    className={`w-8 h-8 rounded-lg object-cover shrink-0 border ${isDark ? 'border-[#3b322a]' : 'border-stone-200'}`}
                                   />
                                 ) : (
-                                  <div className="w-8 h-8 rounded-lg bg-orange-50 border border-orange-200 text-[#f97316] shrink-0 flex items-center justify-center text-xs font-heading font-black">
+                                  <div className={`w-8 h-8 rounded-lg border text-[#f97316] shrink-0 flex items-center justify-center text-xs font-heading font-black ${
+                                    isDark ? 'bg-[#2d2620] border-[#493e34]' : 'bg-orange-50 border-orange-200'
+                                  }`}>
                                     {proj.title.charAt(0).toUpperCase()}
                                   </div>
                                 )}
                                 <div className="min-w-0">
-                                  <div className="text-xs font-semibold truncate text-stone-900">
+                                  <div className={`text-xs font-semibold truncate ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>
                                     {proj.title}
                                   </div>
-                                  <div className="text-[10px] text-stone-500 font-mono">
+                                  <div className={`text-[10px] font-mono ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>
                                     ₦{proj.escrow_amount.toLocaleString('en-NG')} &bull; {proj.category}
                                   </div>
                                 </div>
@@ -981,7 +1110,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                                 className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                                   isSelected
                                     ? 'bg-[#f97316] border-[#f97316] text-white'
-                                    : 'border-stone-300'
+                                    : isDark ? 'border-stone-600' : 'border-stone-300'
                                 }`}
                               >
                                 {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
@@ -1020,7 +1149,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                           onNavigate('portfolio');
                           onClose();
                         }}
-                        className="w-full bg-stone-50 hover:bg-orange-50 text-stone-700 hover:text-stone-900 border border-stone-200 hover:border-orange-500/30 text-xs font-medium py-2 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className={`w-full border text-xs font-medium py-2 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                          isDark
+                            ? 'bg-[#241e19] hover:bg-[#2d2620] text-stone-200 border-[#3b322a] hover:border-orange-500/40'
+                            : 'bg-stone-50 hover:bg-orange-50 text-stone-700 hover:text-stone-900 border-stone-200 hover:border-orange-500/30'
+                        }`}
                       >
                         <ExternalLink className="w-3.5 h-3.5 text-[#f97316]" />
                         <span>View Live Portfolio Page</span>
@@ -1056,7 +1189,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
               {/* Tab Navigation (Sign In | Create Account) */}
               {authTab !== 'forgot-password' ? (
-                <div className="p-1 rounded-xl bg-orange-500/[0.06] border border-orange-500/15 grid grid-cols-2 gap-1">
+                <div className={`p-1 rounded-xl border grid grid-cols-2 gap-1 ${
+                  isDark ? 'bg-[#241e19] border-[#3b322a]' : 'bg-orange-500/[0.06] border-orange-500/15'
+                }`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1067,7 +1202,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     className={`py-2 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
                       authTab === 'sign-in'
                         ? 'bg-[#f97316] text-white shadow-sm shadow-orange-500/25'
-                        : 'text-stone-600 hover:text-stone-900'
+                        : isDark ? 'text-stone-400 hover:text-[#f5efe8]' : 'text-stone-600 hover:text-stone-900'
                     }`}
                   >
                     Sign In
@@ -1083,14 +1218,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     className={`py-2 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
                       authTab === 'create-account'
                         ? 'bg-[#f97316] text-white shadow-sm shadow-orange-500/25'
-                        : 'text-stone-600 hover:text-stone-900'
+                        : isDark ? 'text-stone-400 hover:text-[#f5efe8]' : 'text-stone-600 hover:text-stone-900'
                     }`}
                   >
                     Create Account
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center gap-2 text-xs text-stone-600">
+                <div className={`flex items-center gap-2 text-xs ${isDark ? 'text-stone-300' : 'text-stone-600'}`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1098,7 +1233,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       setAuthError(null);
                       setForgotPasswordSuccess(false);
                     }}
-                    className="p-1.5 rounded-lg bg-stone-50 border border-stone-200 hover:text-stone-900 hover:bg-orange-50 transition-colors flex items-center gap-1 cursor-pointer"
+                    className={`p-1.5 rounded-lg border transition-colors flex items-center gap-1 cursor-pointer ${
+                      isDark
+                        ? 'bg-[#241e19] border-[#3b322a] hover:text-[#f5efe8] hover:bg-[#2d2620]'
+                        : 'bg-stone-50 border-stone-200 hover:text-stone-900 hover:bg-orange-50'
+                    }`}
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Back to Sign In</span>
@@ -1129,7 +1268,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     type="button"
                     onClick={handleGoogleSignIn}
                     disabled={googleLoading || authLoading}
-                    className="w-full py-2.5 px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-900 text-xs font-semibold flex items-center justify-center gap-2.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                    className={`w-full py-2.5 px-4 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2.5 shadow-xs transition-all cursor-pointer disabled:opacity-50 ${
+                      isDark
+                        ? 'border-[#3b322a] bg-[#241e19] hover:bg-[#2d2620] text-[#f5efe8]'
+                        : 'border-stone-300 bg-white hover:bg-stone-50 text-stone-900'
+                    }`}
                   >
                     <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                       <path
@@ -1152,18 +1295,20 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
                   </button>
                   <div className="relative flex items-center">
-                    <div className="flex-grow border-t border-stone-200" />
+                    <div className={`flex-grow border-t ${isDark ? 'border-[#3b322a]' : 'border-stone-200'}`} />
                     <span className="shrink mx-3 text-[10px] font-mono uppercase tracking-wider text-stone-400">
                       or use email
                     </span>
-                    <div className="flex-grow border-t border-stone-200" />
+                    <div className={`flex-grow border-t ${isDark ? 'border-[#3b322a]' : 'border-stone-200'}`} />
                   </div>
                 </div>
               )}
 
               {/* Link to Dedicated Login Page */}
-              <div className="mb-4 p-3 rounded-xl bg-orange-500/[0.05] border border-orange-500/15 flex items-center justify-between text-xs">
-                <span className="text-stone-600">Prefer dedicated view?</span>
+              <div className={`mb-4 p-3 rounded-xl border flex items-center justify-between text-xs ${
+                isDark ? 'bg-[#241e19] border-[#3b322a]' : 'bg-orange-500/[0.05] border-orange-500/15'
+              }`}>
+                <span className={isDark ? 'text-stone-300' : 'text-stone-600'}>Prefer dedicated view?</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1181,7 +1326,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <form onSubmit={handleSignIn} className="space-y-4">
                   {/* Email */}
                   <div className="space-y-1.5">
-                    <label htmlFor={authEmailInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={authEmailInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Email Address
                     </label>
                     <div className="relative">
@@ -1193,7 +1338,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={authEmail}
                         onChange={(e) => setAuthEmail(e.target.value)}
                         placeholder="name@company.com"
-                        className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors"
+                        className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors ${
+                          isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                            : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                        }`}
                       />
                     </div>
                   </div>
@@ -1201,7 +1350,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   {/* Password */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label htmlFor={authPasswordInputId} className="block text-xs font-medium text-stone-700">
+                      <label htmlFor={authPasswordInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                         Password
                       </label>
                       <button
@@ -1225,7 +1374,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={authPassword}
                         onChange={(e) => setAuthPassword(e.target.value)}
                         placeholder="••••••••••••"
-                        className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-10 py-2.5 text-xs outline-none transition-colors font-mono"
+                        className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-10 py-2.5 text-xs outline-none transition-colors font-mono ${
+                          isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                            : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                        }`}
                       />
                       <button
                         type="button"
@@ -1277,7 +1430,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <form onSubmit={handleCreateAccount} className="space-y-4">
                   {/* Full Name */}
                   <div className="space-y-1.5">
-                    <label htmlFor={authFullNameInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={authFullNameInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Full Name
                     </label>
                     <div className="relative">
@@ -1289,14 +1442,18 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={authFullName}
                         onChange={(e) => setAuthFullName(e.target.value)}
                         placeholder="e.g. Jaga Kelvin"
-                        className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors"
+                        className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors ${
+                          isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                            : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                        }`}
                       />
                     </div>
                   </div>
 
                   {/* Email */}
                   <div className="space-y-1.5">
-                    <label htmlFor={authEmailInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={authEmailInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Email Address
                     </label>
                     <div className="relative">
@@ -1308,14 +1465,18 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={authEmail}
                         onChange={(e) => setAuthEmail(e.target.value)}
                         placeholder="name@company.com"
-                        className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors"
+                        className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors ${
+                          isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                            : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                        }`}
                       />
                     </div>
                   </div>
 
                   {/* Password */}
                   <div className="space-y-1.5">
-                    <label htmlFor={authPasswordInputId} className="block text-xs font-medium text-stone-700">
+                    <label htmlFor={authPasswordInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Create Password
                     </label>
                     <div className="relative">
@@ -1327,7 +1488,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={authPassword}
                         onChange={(e) => setAuthPassword(e.target.value)}
                         placeholder="Minimum 6 characters"
-                        className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-10 py-2.5 text-xs outline-none transition-colors font-mono"
+                        className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-10 py-2.5 text-xs outline-none transition-colors font-mono ${
+                          isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                            : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                        }`}
                       />
                       <button
                         type="button"
@@ -1342,7 +1507,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
                   {/* Role Selector */}
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-stone-700">
+                    <label className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                       Workspace Intent
                     </label>
                     <div className="grid grid-cols-2 gap-2">
@@ -1351,12 +1516,16 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         onClick={() => setAuthSelectedRole('Creator')}
                         className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                           authSelectedRole === 'Creator'
-                            ? 'bg-orange-50 border-[#f97316] text-[#f97316] shadow-xs'
+                            ? isDark
+                              ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316] shadow-xs'
+                              : 'bg-orange-50 border-[#f97316] text-[#f97316] shadow-xs'
+                            : isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-stone-300 hover:bg-[#2d2620]'
                             : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
                         }`}
                       >
-                        <div className="font-semibold text-xs text-stone-900">Creator / Designer</div>
-                        <div className="text-[11px] text-stone-500 mt-0.5">Upload work &amp; proofs</div>
+                        <div className={`font-semibold text-xs ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>Creator / Designer</div>
+                        <div className={`text-[11px] mt-0.5 ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>Upload work &amp; proofs</div>
                       </button>
 
                       <button
@@ -1364,12 +1533,16 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         onClick={() => setAuthSelectedRole('Client')}
                         className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                           authSelectedRole === 'Client'
-                            ? 'bg-orange-50 border-[#f97316] text-[#f97316] shadow-xs'
+                            ? isDark
+                              ? 'bg-[#f97316]/15 border-[#f97316] text-[#f97316] shadow-xs'
+                              : 'bg-orange-50 border-[#f97316] text-[#f97316] shadow-xs'
+                            : isDark
+                            ? 'bg-[#241e19] border-[#3b322a] text-stone-300 hover:bg-[#2d2620]'
                             : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
                         }`}
                       >
-                        <div className="font-semibold text-xs text-stone-900">Client / Commercial</div>
-                        <div className="text-[11px] text-stone-500 mt-0.5">Review &amp; fund escrow</div>
+                        <div className={`font-semibold text-xs ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>Client / Commercial</div>
+                        <div className={`text-[11px] mt-0.5 ${isDark ? 'text-stone-400' : 'text-stone-500'}`}>Review &amp; fund escrow</div>
                       </button>
                     </div>
                   </div>
@@ -1412,16 +1585,20 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               {authTab === 'forgot-password' && (
                 <div className="space-y-4">
                   {forgotPasswordSuccess ? (
-                    <div className="p-4 rounded-2xl bg-orange-50/50 border border-orange-200 space-y-3 text-center animate-in fade-in">
-                      <div className="w-12 h-12 rounded-2xl bg-orange-100 border border-orange-300 text-[#f97316] mx-auto flex items-center justify-center shadow-xs">
+                    <div className={`p-4 rounded-2xl border space-y-3 text-center animate-in fade-in ${
+                      isDark ? 'bg-[#241e19] border-[#3b322a]' : 'bg-orange-50/50 border-orange-200'
+                    }`}>
+                      <div className={`w-12 h-12 rounded-2xl border text-[#f97316] mx-auto flex items-center justify-center shadow-xs ${
+                        isDark ? 'bg-[#2d2620] border-[#493e34]' : 'bg-orange-100 border-orange-300'
+                      }`}>
                         <Mail className="w-6 h-6" />
                       </div>
-                      <h3 className="text-sm font-semibold text-stone-900">
+                      <h3 className={`text-sm font-semibold ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>
                         Password Reset Link Sent
                       </h3>
-                      <p className="text-xs text-stone-600 leading-relaxed">
+                      <p className={`text-xs leading-relaxed ${isDark ? 'text-stone-300' : 'text-stone-600'}`}>
                         We sent a secure recovery link to{' '}
-                        <span className="text-stone-900 font-mono font-medium">{forgotPasswordEmail}</span>.
+                        <span className={`font-mono font-medium ${isDark ? 'text-[#f5efe8]' : 'text-stone-900'}`}>{forgotPasswordEmail}</span>.
                         Please check your inbox (and spam folder) to set a new password.
                       </p>
                       <button
@@ -1430,14 +1607,22 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                           setAuthTab('sign-in');
                           setForgotPasswordSuccess(false);
                         }}
-                        className="w-full mt-2 bg-white hover:bg-stone-50 text-stone-800 border border-stone-200 text-xs font-semibold py-2.5 px-4 rounded-xl transition-all cursor-pointer"
+                        className={`w-full mt-2 border text-xs font-semibold py-2.5 px-4 rounded-xl transition-all cursor-pointer ${
+                          isDark
+                            ? 'bg-[#1a1511] hover:bg-[#2d2620] text-[#f5efe8] border-[#3b322a]'
+                            : 'bg-white hover:bg-stone-50 text-stone-800 border-stone-200'
+                        }`}
                       >
                         Return to Sign In
                       </button>
                     </div>
                   ) : (
                     <form onSubmit={handleForgotPassword} className="space-y-4">
-                      <div className="p-3.5 rounded-xl bg-orange-50 border border-orange-200 text-xs text-stone-700 flex items-start gap-2.5">
+                      <div className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                        isDark
+                          ? 'bg-[#241e19] border-[#3b322a] text-stone-300'
+                          : 'bg-orange-50 border-orange-200 text-stone-700'
+                      }`}>
                         <KeyRound className="w-4 h-4 text-[#f97316] shrink-0 mt-0.5" />
                         <span>
                           Only password recovery sends an email verification link. Enter your email below to receive instructions.
@@ -1445,7 +1630,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        <label htmlFor={forgotEmailInputId} className="block text-xs font-medium text-stone-700">
+                        <label htmlFor={forgotEmailInputId} className={`block text-xs font-medium ${isDark ? 'text-stone-300' : 'text-stone-700'}`}>
                           Account Email
                         </label>
                         <div className="relative">
@@ -1457,7 +1642,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                             value={forgotPasswordEmail}
                             onChange={(e) => setForgotPasswordEmail(e.target.value)}
                             placeholder="name@company.com"
-                            className="w-full bg-stone-50 border border-stone-200 hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 text-stone-900 placeholder-stone-400 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors"
+                            className={`w-full border hover:border-orange-500/30 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316]/50 rounded-xl pl-10 pr-3.5 py-2.5 text-xs outline-none transition-colors ${
+                              isDark
+                                ? 'bg-[#241e19] border-[#3b322a] text-[#f5efe8] placeholder-stone-500'
+                                : 'bg-stone-50 border-stone-200 text-stone-900 placeholder-stone-400'
+                            }`}
                           />
                         </div>
                       </div>
@@ -1497,7 +1686,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         </div>
 
         {/* Clean Footer Indicator */}
-        <div className="px-6 py-2 bg-orange-500/[0.02] border-t border-orange-500/10 shrink-0" />
+        <div className={`px-6 py-2 border-t shrink-0 ${
+          isDark ? 'bg-[#211b16] border-[#3b322a]' : 'bg-orange-500/[0.02] border-orange-500/10'
+        }`} />
       </aside>
     </div>
   );
